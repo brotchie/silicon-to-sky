@@ -45,4 +45,5 @@ uv run wb describe --json
 ## Documentation & Guides
 - Monorepo Agent Contract: [`AGENTS.md`](AGENTS.md)
 - Contributing & Standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Modal Cloud GPU Runners: [`runners/modal/README.md`](runners/modal/README.md)
 - Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)

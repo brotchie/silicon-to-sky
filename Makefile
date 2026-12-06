@@ -4,12 +4,12 @@ sync:
 	uv sync --all-packages --extra dev
 
 lint:
-	uv run ruff check packages/
-	uv run ruff format --check packages/
+	uv run ruff check packages/ runners/
+	uv run ruff format --check packages/ runners/
 
 fmt:
-	uv run ruff format packages/
-	uv run ruff check --fix packages/
+	uv run ruff format packages/ runners/
+	uv run ruff check --fix packages/ runners/
 
 test:
 	uv run pytest -v

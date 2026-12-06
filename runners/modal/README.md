@@ -1,0 +1,55 @@
+# Modal GPU Runners (`runners/modal/`)
+
+One-command cloud GPU runners for `silicon-to-sky` packages on [Modal](https://modal.com), using the `meganuts` persistent CUDA megakernel (`3.67–5.74s/fit` on `A100-80GB`, `~$0.18–$0.40` for full Gaia DR4 suites).
+
+## Prerequisites
+
+1. **Modal CLI authenticated:**
+   ```bash
+   pip install modal
+   modal setup
+   ```
+2. **Gaia DR4 Wide-Binary Data Bundle (`~45 MB`):**
+   Point `--bundle-dir` (or `GAIA_DR4_BUNDLE_DIR`) to a directory containing:
+   - `dr4_wb_primary_catalog.parquet` (built via `wb catalog build` or fetched via `wb catalog fetch-bundle --base-url <url>`)
+   - *(optional, only needed for `hwang24_mc` / raw catalog builds)* `dust/lallement22_lbd_300pc.npz` and `hwang24/hwang24_mlp_weights.npz`
+
+## Usage (`run_dr4_wb.py`)
+
+Always start with `--dry-run` (`$0`) to verify the spec list and estimated cost before launching a GPU container:
+
+```bash
+# 1. Dry-run cost & spec check ($0)
+modal run runners/modal/run_dr4_wb.py --suite all --dry-run
+
+# 2. Primary Model A (21.6k exact draws via meganuts CUDA megakernel) + 7D Bayes factor (~$0.05 incl. cold start)
+modal run runners/modal/run_dr4_wb.py \
+  --suite primary \
+  --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb \
+  --evidence \
+  --out-dir ./outputs/dr4_wb
+
+# 3. Full declared suite: primary + Model B + 10 ablations + 12-patch jackknife (~$0.20–$0.25)
+modal run runners/modal/run_dr4_wb.py \
+  --suite all \
+  --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb \
+  --max-budget-usd 1.00 \
+  --out-dir ./outputs/dr4_wb
+
+# 4. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
+uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
+```
+
+## Options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--suite` | `primary` | `primary`, `model_b`, `ablations`, `jackknife`, or `all` |
+| `--bundle-dir` | `$GAIA_DR4_BUNDLE_DIR` | Local directory containing `dr4_wb_primary_catalog.parquet` |
+| `--gpu` | `A100-80GB` | Modal GPU tier (`A100-80GB` or `L4`) |
+| `--n-chains` | `216` | Parallel chains for `cuda-megakernel` (`216 × 100 = 21.6k` draws) |
+| `--n-samples` | `100` | Post-warmup draws per chain |
+| `--evidence` | `False` | Also compute 7D Bayes factor `delta_lnz_qumond_minus_newton` on Model A specs |
+| `--max-budget-usd` | `1.00` | Fail-closed budget cap checked locally before spawning any GPU |
+| `--dry-run` | `False` | Print resolved specs and estimated spend without launching Modal |
+| `--out-dir` | `./outputs/dr4_wb` | Local directory where atomic `FitResult` JSONs are written |
