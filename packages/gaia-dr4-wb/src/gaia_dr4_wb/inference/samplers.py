@@ -37,9 +37,11 @@ def _make_whitened(log_post_u: Callable, u_map: np.ndarray, L_chol: np.ndarray):
 
 
 def _z_to_phys(z_arr: np.ndarray, u_map: np.ndarray, L_chol: np.ndarray) -> np.ndarray:
+    dim = len(u_map)
+    u_to_phys = unconstrained_to_physical_model_b_jax if dim == 11 else unconstrained_to_physical_jax
     u_arr = z_arr @ L_chol.T + u_map
-    flat = u_arr.reshape(-1, DIM)
-    th, _ = jax.vmap(unconstrained_to_physical_jax)(jnp.asarray(flat, dtype=jnp.float64))
+    flat = u_arr.reshape(-1, dim)
+    th, _ = jax.vmap(u_to_phys)(jnp.asarray(flat, dtype=jnp.float64))
     return np.asarray(th, dtype=np.float64).reshape(z_arr.shape)
 
 
@@ -119,8 +121,9 @@ def run_whitened_numpyro_nuts(
         chain_method="vectorized",
         progress_bar=False,
     )
+    dim = len(u_map)
     rng = np.random.default_rng(seed)
-    z0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, DIM)), dtype=jnp.float64)
+    z0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, dim)), dtype=jnp.float64)
     t0 = time.perf_counter()
     mcmc.run(jax.random.PRNGKey(seed), init_params=z0, extra_fields=("diverging",))
     zs = mcmc.get_samples(group_by_chain=True)
@@ -288,8 +291,9 @@ def run_jittered_mhmc(
         _, (zs, dvs) = jax.lax.scan(_step, cl, jnp.zeros((n_samples,), dtype=bool))
         return jnp.transpose(zs, (1, 0, 2)), jnp.sum(dvs)
 
+    dim = len(u_map)
     rng = np.random.default_rng(seed)
-    z0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, DIM)), dtype=jnp.float64)
+    z0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, dim)), dtype=jnp.float64)
     compiled = jax.jit(_run_all).lower(z0, jax.random.PRNGKey(seed)).compile()
     t0 = time.perf_counter()
     zs, ndiv = compiled(z0, jax.random.PRNGKey(seed))

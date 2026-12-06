@@ -214,7 +214,7 @@ def run_fit_from_spec(
             seed=spec.seed,
         )
         h = compute_split_rhat_ess(o["chains"])
-        params = _summarize_chains(o["chains"])
+        params = _summarize_chains(o["chains"], param_names=pnames)
         gate = ConvergenceGate(
             converged=True,
             max_rhat=h["max_rhat"],

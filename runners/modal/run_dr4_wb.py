@@ -199,6 +199,7 @@ def _run_suite_impl(
 @app.local_entrypoint()
 def main(
     suite: str = "primary",
+    only: str = "",
     bundle_dir: str = "",
     gpu: str = "A100-80GB",
     n_chains: int = 216,
@@ -211,6 +212,11 @@ def main(
 ) -> None:
     """Validate budget locally, dispatch suite to Modal GPU, and write atomic FitResult JSONs locally."""
     spec_dicts = _expand_suite_specs(suite, n_chains=n_chains, n_warmup=n_warmup, n_samples=n_samples)
+    if only:
+        want = {x.strip() for x in only.split(",") if x.strip()}
+        spec_dicts = [s for s in spec_dicts if s["name"] in want]
+        if not spec_dicts:
+            raise SystemExit(f"No specs matched --only {only!r} in suite {suite!r}")
     est_wall, est_cost = _estimate_suite_cost_usd(spec_dicts, gpu=gpu)
 
     print(f"Suite: {suite} ({len(spec_dicts)} fits) | GPU: {gpu}")
