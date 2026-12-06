@@ -1,0 +1,32 @@
+name: CI (silicon-to-sky)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-cpu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Sync workspace packages
+        run: uv sync --all-packages --extra dev
+      - name: Lint and format check
+        run: |
+          uv run ruff check packages/
+          uv run ruff format --check packages/
+      - name: Run test suite
+        run: uv run pytest -v
+      - name: Verify CLI discovery envelopes
+        run: |
+          uv run meganuts info --json > /dev/null
+          uv run dr4 describe --json > /dev/null
+          uv run dr4 mirror --tier 1,2 --dry-run --offline --json > /dev/null
+          uv run wb describe --json > /dev/null
+          uv run wb issues --json > /dev/null
+      - name: Build all workspace wheels
+        run: uv build --all-packages

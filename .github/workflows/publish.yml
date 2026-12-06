@@ -1,0 +1,32 @@
+name: Publish PyPI Package (OIDC Trusted Publishing)
+
+on:
+  push:
+    tags:
+      - "meganuts-v*"
+      - "gaia-dr4-io-v*"
+      - "gaia-dr4-epochs-v*"
+      - "gaia-dr4-wb-v*"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Resolve target package from tag
+        id: pkg
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG="${TAG%-v*}"
+          echo "name=${PKG}" >> "$GITHUB_OUTPUT"
+      - name: Build wheel and sdist for ${{ steps.pkg.outputs.name }}
+        run: uv build --package "${{ steps.pkg.outputs.name }}" --out-dir dist/
+      - name: Publish to PyPI via OIDC
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

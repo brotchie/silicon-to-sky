@@ -1,0 +1,31 @@
+{
+  "version": "1.1.0",
+  "quarantined_items": [
+    {
+      "id": "QUARANTINE-001",
+      "title": "Dark-tertiary inner compact-object candidate CSVs",
+      "status": "quarantined",
+      "location": "spikes/gaia-dr4-wide-binaries/outputs/_quarantined/",
+      "reason": "Requires joint orbital + AMRF + multi-wavelength vetting before any scientific release claim; excluded from v1.0 and v1.1 wide-binary gravity catalog."
+    },
+    {
+      "id": "QUARANTINE-002",
+      "title": "Track C4 3x64 SiLU MLP surrogate (34.5 KB)",
+      "status": "quarantined",
+      "location": "spikes/gaia-dr4-wide-binaries/bench/likelihood_mlp.py",
+      "reason": "Failed fail-closed disk-integral normalization audit (max |int_disk P_MLP - Z_pure| = 0.027 > 1e-4, MAP shift 13.4 sigma). Retained only as a negative benchmark control."
+    }
+  ],
+  "documented_scope_notes": [
+    {
+      "id": "SCOPE-001",
+      "title": "Scalar QUMOND+EFE template vs full 3D non-Keplerian orbit integration",
+      "notes": "v1.1 tests the angle-averaged QUMOND+EFE scalar boost template at 0.65*a_N(s) (validated against 4-node 3D q_r + anisotropic GH to Delta alpha_grav = -0.00051 = 0.006 sigma). Full 3D non-Keplerian QUMOND trajectory integration is deferred to v1.2."
+    },
+    {
+      "id": "SCOPE-002",
+      "title": "Polar-Harmonic L2-resident approximation",
+      "notes": "C1 Polar-Harmonic (K=8, NR=96) provides 5-10x faster forward passes (0.90s for 32k IS on A100) for fast exploration, but introduces a ~0.076 sigma MAP bias from the sharp Kepler escape-velocity spoke and does not pass strict Gate 1-4 equivalence."
+    }
+  ]
+}

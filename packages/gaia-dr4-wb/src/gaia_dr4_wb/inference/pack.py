@@ -1,0 +1,118 @@
+"""Pair packer with static power-of-2 bucket padding (zero XLA recompilation) & table assembly."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ..catalog.export import recompute_catalog_masses
+from ..catalog.null_calibration import slice_catalog_for_spec
+from ..contracts import RunSpec
+from ..likelihood.exact_3d import build_4node_qr_tables
+from ..likelihood.grid_bspline import build_pure_kepler_6d_beta_tables
+from ..likelihood.polar_harmonic import build_polar_harmonic_table
+from ..likelihood.triples import (
+    assign_triple_cell_np,
+    build_pair_triple_tables_sym_alpha_grav,
+    build_sens_grid_from_df,
+    precompute_pair_sym_triple_table_np,
+)
+
+STATIC_BUCKETS = (128, 256, 512, 1024, 2048, 4096, 8192, 16384)
+
+
+def next_static_bucket(n: int) -> int:
+    for b in STATIC_BUCKETS:
+        if n <= b:
+            return b
+    return int(2 ** np.ceil(np.log2(max(n, 1))))
+
+
+def _pad1d(arr: np.ndarray, n_pad: int, fill: float) -> np.ndarray:
+    out = np.full(n_pad, fill, dtype=arr.dtype)
+    out[: len(arr)] = arr
+    return out
+
+
+def pack_catalog_for_spec(
+    df: pd.DataFrame,
+    spec: RunSpec,
+    n_orbits: int = 2_097_152,
+    n_triple_draws: int = 131_072,
+    precomputed_tab6: dict[str, np.ndarray] | None = None,
+) -> dict[str, Any]:
+    """Slice catalog per `RunSpec`, build likelihood tables, and pad arrays to static bucket size."""
+    t0 = time.perf_counter()
+    work = df
+    if spec.mass_model != "eem2022" and {"m_g_1", "m_g_2", "bp_rp_1", "bp_rp_2", "v_par", "v_perp", "v_sky"}.issubset(
+        df.columns
+    ):
+        work = recompute_catalog_masses(df, mass_model=spec.mass_model, seed=spec.seed)
+    sub = slice_catalog_for_spec(work, spec)
+    n_real = len(sub)
+    if n_real == 0:
+        raise ValueError(f"Zero pairs remain after applying RunSpec cuts for {spec.name!r}")
+
+    n_pad = next_static_bucket(n_real)
+    vp = np.abs(sub["vpar_tilde"].to_numpy(np.float64))
+    vt = np.abs(sub["vperp_tilde"].to_numpy(np.float64))
+    vcirc = np.maximum(sub["v_circ"].to_numpy(np.float64), 1e-4)
+    si = np.clip(sub["sigma_v_sky_rms"].to_numpy(np.float64) / vcirc, 0.005, 0.5)
+    sp = np.clip(sub["sig_v_par"].to_numpy(np.float64) / vcirc, 0.005, 0.5) if "sig_v_par" in sub else si
+    st = np.clip(sub["sig_v_perp"].to_numpy(np.float64) / vcirc, 0.005, 0.5) if "sig_v_perp" in sub else si
+    an = sub["a_n"].to_numpy(np.float64)
+    sa = sub["s_au"].to_numpy(np.float64)
+    pb = np.clip(sub["p_bg_prior"].to_numpy(np.float64), 0.0, 0.5) if "p_bg_prior" in sub else np.full(n_real, 0.01)
+    cid = assign_triple_cell_np(sub["d_pc"].to_numpy(np.float64), sa)
+
+    mask_np = np.zeros(n_pad, dtype=np.float64)
+    mask_np[:n_real] = 1.0
+
+    sens_grid = build_sens_grid_from_df(sub, np.ones(n_real, dtype=bool))
+    tab6 = precomputed_tab6 or build_pure_kepler_6d_beta_tables(n_orbits=n_orbits, seed=20261204, e_max=spec.e_max)
+    tt_sym = build_pair_triple_tables_sym_alpha_grav(
+        sens_grid,
+        n_draws_per_cell=n_triple_draws,
+        seed=20261205,
+        f_wd_inner=spec.f_dark_wd_raw,
+        symmetric_qumond=spec.symmetric_qumond_triples,
+        g_ext_over_a0=spec.g_ext_over_a0,
+        interp=spec.gravity_interp,
+    )
+    pt_raw, zt_raw = precompute_pair_sym_triple_table_np(vp, vt, cid, tt_sym, vt_max=spec.vt_max)
+    pt_pad = np.pad(pt_raw, ((0, n_pad - n_real), (0, 0), (0, 0)), mode="edge")
+    zt_pad = np.pad(zt_raw, ((0, n_pad - n_real), (0, 0), (0, 0)), mode="edge")
+
+    td = np.float32 if spec.table_dtype == "float32" else np.float64
+    out: dict[str, Any] = {
+        "n_real": n_real,
+        "n_pad": n_pad,
+        "vp_np": _pad1d(vp, n_pad, 0.5),
+        "vt_np": _pad1d(vt, n_pad, 0.5),
+        "si_np": _pad1d(si, n_pad, 0.04),
+        "sig_par_np": _pad1d(sp, n_pad, 0.04),
+        "sig_perp_np": _pad1d(st, n_pad, 0.04),
+        "an_np": _pad1d(an, n_pad, 1e-10),
+        "sa_np": _pad1d(sa, n_pad, 2000.0),
+        "pb_np": _pad1d(pb, n_pad, 0.01),
+        "cid_np": _pad1d(cid, n_pad, 0).astype(np.int32),
+        "mask_np": mask_np,
+        "pp6_T_np": np.ascontiguousarray(tab6["pdf_pure_6d_pad_T"].astype(td)),
+        "zp5_np": np.ascontiguousarray(tab6["z_pure_5d_pad"].astype(np.float64)),
+        "pt_sym_np": np.ascontiguousarray(pt_pad, dtype=np.float64),
+        "zt_sym_np": np.ascontiguousarray(zt_pad, dtype=np.float64),
+        "surv_frac_np": np.ascontiguousarray(tt_sym["surv_frac"], dtype=np.float64),
+        "pack_sec": round(time.perf_counter() - t0, 3),
+    }
+    if spec.likelihood == "polar_harmonic":
+        out["polar_tab"] = build_polar_harmonic_table(
+            tab6["pdf_pure_6d_pad"], n_r=spec.polar_n_r, k_harm=spec.polar_k_harm, dtype=td
+        )
+    elif spec.likelihood == "exact3d_qr":
+        out["tab_4q"] = build_4node_qr_tables(
+            n_orbits=n_orbits, seed=20261204, e_max=spec.e_max, n_r=spec.polar_n_r, k_harm=spec.polar_k_harm
+        )
+    return out

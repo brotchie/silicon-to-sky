@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "ConvergenceGate": {
+      "description": "Fail-closed inference convergence & health certificate.",
+      "properties": {
+        "converged": {
+          "title": "Converged",
+          "type": "boolean"
+        },
+        "failure_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failure Reasons",
+          "type": "array"
+        },
+        "hessian_pd": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hessian Pd"
+        },
+        "max_rhat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Rhat"
+        },
+        "min_ess_bulk": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Ess Bulk"
+        },
+        "min_ess_tail": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Ess Tail"
+        },
+        "n_divergences": {
+          "default": 0,
+          "title": "N Divergences",
+          "type": "integer"
+        },
+        "optimizer_converged": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Optimizer Converged"
+        },
+        "psis_khat": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psis Khat"
+        },
+        "quarantined": {
+          "default": false,
+          "title": "Quarantined",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "converged"
+      ],
+      "title": "ConvergenceGate",
+      "type": "object"
+    },
+    "ParameterSummary": {
+      "properties": {
+        "mean": {
+          "title": "Mean",
+          "type": "number"
+        },
+        "median": {
+          "title": "Median",
+          "type": "number"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "q16": {
+          "title": "Q16",
+          "type": "number"
+        },
+        "q84": {
+          "title": "Q84",
+          "type": "number"
+        },
+        "std": {
+          "title": "Std",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "median",
+        "mean",
+        "std",
+        "q16",
+        "q84"
+      ],
+      "title": "ParameterSummary",
+      "type": "object"
+    }
+  },
+  "description": "Structured output persisted atomically per RunSpec.",
+  "properties": {
+    "code_hash": {
+      "title": "Code Hash",
+      "type": "string"
+    },
+    "cost_usd": {
+      "default": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+    },
+    "delta_lnz_qumond_minus_newton": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Delta Lnz Qumond Minus Newton"
+    },
+    "gate": {
+      "$ref": "#/$defs/ConvergenceGate"
+    },
+    "hardware": {
+      "title": "Hardware",
+      "type": "string"
+    },
+    "log_post_map": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Log Post Map"
+    },
+    "n_pairs": {
+      "title": "N Pairs",
+      "type": "integer"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    },
+    "parameters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ParameterSummary"
+      },
+      "title": "Parameters",
+      "type": "object"
+    },
+    "sampler": {
+      "title": "Sampler",
+      "type": "string"
+    },
+    "spec_hash": {
+      "title": "Spec Hash",
+      "type": "string"
+    },
+    "spec_name": {
+      "title": "Spec Name",
+      "type": "string"
+    },
+    "verdict": {
+      "default": "INCONCLUSIVE",
+      "enum": [
+        "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED",
+        "INCONCLUSIVE",
+        "QUARANTINED"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "wall_sec": {
+      "title": "Wall Sec",
+      "type": "number"
+    }
+  },
+  "required": [
+    "spec_name",
+    "spec_hash",
+    "code_hash",
+    "n_pairs",
+    "sampler",
+    "hardware",
+    "wall_sec",
+    "gate"
+  ],
+  "title": "FitResult",
+  "type": "object"
+}

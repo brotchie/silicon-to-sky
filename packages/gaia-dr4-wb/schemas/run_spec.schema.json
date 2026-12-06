@@ -1,0 +1,226 @@
+{
+  "description": "Declarative, diffable specification driving every fit, ablation, jackknife, or mock run.",
+  "properties": {
+    "aniso_mode": {
+      "default": "gh3_excess",
+      "description": "Anisotropic error quadrature mode for exact3d_qr",
+      "enum": [
+        "iso",
+        "gh3_excess",
+        "gh3x3"
+      ],
+      "title": "Aniso Mode",
+      "type": "string"
+    },
+    "description": {
+      "default": "",
+      "description": "Short scientific description",
+      "title": "Description",
+      "type": "string"
+    },
+    "drop_sky_patch": {
+      "anyOf": [
+        {
+          "maximum": 11,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Optional 12-patch leave-one-out jackknife index",
+      "title": "Drop Sky Patch"
+    },
+    "e_max": {
+      "default": 0.999,
+      "maximum": 0.9999,
+      "minimum": 0.9,
+      "title": "E Max",
+      "type": "number"
+    },
+    "f_dark_wd_raw": {
+      "default": 0.12,
+      "description": "Raw dark inner white-dwarf branch fraction",
+      "maximum": 0.5,
+      "minimum": 0.0,
+      "title": "F Dark Wd Raw",
+      "type": "number"
+    },
+    "fit_beta_e": {
+      "default": true,
+      "description": "Fit free high-e Beta exponent beta_e (False fixes beta_e=0)",
+      "title": "Fit Beta E",
+      "type": "boolean"
+    },
+    "g_ext_over_a0": {
+      "default": 1.8,
+      "description": "Galactic external field g_ext / a_0",
+      "maximum": 4.0,
+      "minimum": 0.5,
+      "title": "G Ext Over A0",
+      "type": "number"
+    },
+    "gravity_interp": {
+      "default": "mls",
+      "description": "QUMOND interpolation function",
+      "enum": [
+        "mls",
+        "simple"
+      ],
+      "title": "Gravity Interp",
+      "type": "string"
+    },
+    "is_draws": {
+      "default": 32768,
+      "description": "Sobol Student-t_6 IS draws for sampler=='psis-is'",
+      "maximum": 131072,
+      "minimum": 1024,
+      "title": "Is Draws",
+      "type": "integer"
+    },
+    "likelihood": {
+      "default": "bspline6d",
+      "description": "Pure-binary likelihood kernel",
+      "enum": [
+        "bspline6d",
+        "polar_harmonic",
+        "exact3d_qr"
+      ],
+      "title": "Likelihood",
+      "type": "string"
+    },
+    "mass_model": {
+      "default": "eem2022",
+      "description": "Pluggable main-sequence mass-luminosity relation",
+      "enum": [
+        "mamajek_v1",
+        "eem2022",
+        "hwang24_eval",
+        "hwang24_mc"
+      ],
+      "title": "Mass Model",
+      "type": "string"
+    },
+    "max_budget_usd": {
+      "default": 2.0,
+      "maximum": 50.0,
+      "minimum": 0.0,
+      "title": "Max Budget Usd",
+      "type": "number"
+    },
+    "model_family": {
+      "default": "model_a_alpha_grav",
+      "description": "Model A (alpha_grav) or Model B (binned gamma_g)",
+      "enum": [
+        "model_a_alpha_grav",
+        "model_b_binned_gamma"
+      ],
+      "title": "Model Family",
+      "type": "string"
+    },
+    "n_chains": {
+      "default": 4,
+      "maximum": 512,
+      "minimum": 1,
+      "title": "N Chains",
+      "type": "integer"
+    },
+    "n_samples": {
+      "default": 1000,
+      "maximum": 65536,
+      "minimum": 10,
+      "title": "N Samples",
+      "type": "integer"
+    },
+    "n_warmup": {
+      "default": 100,
+      "maximum": 4000,
+      "minimum": 0,
+      "title": "N Warmup",
+      "type": "integer"
+    },
+    "name": {
+      "description": "Unique human-readable experiment identifier",
+      "title": "Name",
+      "type": "string"
+    },
+    "polar_k_harm": {
+      "default": 8,
+      "description": "Number of cos(2k phi) harmonics if likelihood=='polar_harmonic'",
+      "maximum": 12,
+      "minimum": 4,
+      "title": "Polar K Harm",
+      "type": "integer"
+    },
+    "polar_n_r": {
+      "default": 96,
+      "maximum": 192,
+      "minimum": 32,
+      "title": "Polar N R",
+      "type": "integer"
+    },
+    "sampler": {
+      "default": "local-map",
+      "enum": [
+        "local-map",
+        "local-cpu-nuts",
+        "whitened-nuts",
+        "fsm-nuts",
+        "chees-hmc",
+        "jittered-mhmc",
+        "psis-is",
+        "modal-cpu-fanout",
+        "modal-gpu",
+        "cuda-megakernel"
+      ],
+      "title": "Sampler",
+      "type": "string"
+    },
+    "seed": {
+      "default": 20261206,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "sky_hemisphere": {
+      "default": "all",
+      "enum": [
+        "all",
+        "north",
+        "south"
+      ],
+      "title": "Sky Hemisphere",
+      "type": "string"
+    },
+    "symmetric_qumond_triples": {
+      "default": true,
+      "description": "Use 7-knot alpha_grav-scaled surviving triples",
+      "title": "Symmetric Qumond Triples",
+      "type": "boolean"
+    },
+    "table_dtype": {
+      "default": "float32",
+      "description": "6D B-spline table precision",
+      "enum": [
+        "float32",
+        "float64"
+      ],
+      "title": "Table Dtype",
+      "type": "string"
+    },
+    "vt_max": {
+      "default": 2.5,
+      "description": "2D disk truncation radius in v_tilde",
+      "maximum": 5.0,
+      "minimum": 1.0,
+      "title": "Vt Max",
+      "type": "number"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "title": "RunSpec",
+  "type": "object"
+}

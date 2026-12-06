@@ -1,0 +1,86 @@
+# gaia-dr4-wb
+
+> **Gaia DR4 wide-binary gravity & orbital population inference — 3D dust, pluggable main-sequence mass relations, $C^2$ 6D cubic B-spline likelihoods, `meganuts` CUDA/C++17 megakernel sampling, and the declarative `wb` CLI.**
+
+**PyPI:** `gaia-dr4-wb` · **Import:** `import gaia_dr4_wb` · **CLI:** `wb`
+
+---
+
+## Overview
+
+Testing Newtonian gravity vs. Milgromian QUMOND + External Field Effect (EFE) at `1–30 kAU` separations in Gaia DR4 requires modeling *every* systematic on equal footing: 3D interstellar extinction, stellar mass–luminosity systematics, perspective effects, anisotropic sky-plane measurement covariance, unresolved inner hierarchical triples (including dark white-dwarf companions), chance alignments, and truncated disk selection normalization.
+
+`gaia-dr4-wb` packages the complete v1.1 wide-binary inference pipeline as a modular, strictly schema-validated Python package and CLI:
+
+- **Declarative `RunSpec` Architecture:** Every fit, mass-model swap, eccentricity prior test, hemisphere split, or 12-patch sky jackknife is a JSON `RunSpec` (`specs/primary_v1p1.json`, `specs/ablations_v1p1.json`) — zero code edits to run ablations.
+- **Physics & Catalog Hygiene (`gaia_dr4_wb.physics`):**
+  - Mandatory **Lallement et al. (2022) / Vergely et al. (2022) 3D dust** trilinear $(l, b, d)$ interpolation + Babusiaux+18 Gaia passband extinction (never GSP-Phot `ag_gspphot`).
+  - Pluggable main-sequence mass registry: `eem2022` (v1.1 default), `mamajek_v1`, `hwang24_eval`, `hwang24_mc`.
+  - Exact QUMOND + Galactic EFE (`g_ext / a_0`) effective boost LUT (`mls` and `simple` interpolations).
+- **Exact Truncated-Disk Likelihoods (`gaia_dr4_wb.likelihood`):**
+  - Precomputed **6D $C^2$ natural cubic B-spline** (`[17, 9, 104, 104, 11, 9]`) with custom analytic JAX VJP + exact disk integral normalization `Z_wb = (1 - f_tr) * Z_pure + f_tr * Z_trip` over `v_tilde < vt_max`.
+  - Independent **Polar-Harmonic** (`cos 2kφ`) and **Exact 3D Gauss–Hermite Quadrature** (`exact3d_qr`) verification kernels.
+- **Right-Sized Sampler Ladder + `meganuts` Megakernel (`gaia_dr4_wb.inference`):**
+  - From `< 3s` `$0` local MAP+Laplace (`local-map`) and forward-only Sobol Student-$t_6$ PSIS-IS (`psis-is`) to whitened JAX HMC/NUTS and the [`meganuts`](../meganuts/) persistent CUDA & C++17 megakernel (**`5.74s` / `3,766 ESS/s` = `93.3×` vs. NumPyro on A100; `$0.195` for the entire 65-fit v1.1 suite**).
+- **Fail-Closed `ConvergenceGate` & Deterministic Synthesis:**
+  - Automatically quarantines any fit violating `max_rhat <= 1.015`, `min_ess_bulk >= 400`, `n_divergences == 0` (or `psis_khat < 0.50` for IS).
+  - `wb synthesize` regenerates `results.json`, SHA-256 manifests, and the interactive light-mode HTML explorer with bit-identical hashes across runs.
+
+---
+
+## Sampler Ladder (`N = 6,061` pairs, `D = 8` parameters)
+
+| Backend (`--backend`) | Hardware | Wall / Fit | Est. Cost / 65 Fits | Best For |
+|---|---|---:|---:|---|
+| `local-map` | Local CPU | `~2.5s` | **`$0.00`** | Tier-0 point estimates, Hessians, jackknives, smoke debugging |
+| `psis-is` | Local CPU / GPU | `~9.8s` (A100) | `$0.55` (`$0` local) | Fast forward-only Sobol Student-$t_6$ IS certified by `psis_khat < 0.5` |
+| `whitened-nuts` / `chees-hmc` | Local CPU / GPU | `~35–60s` | `$0.00` local | Pure-JAX MCMC verification without C++/CUDA compilation |
+| `cuda-megakernel` (`meganuts`) | A100 / L4 GPU | **`3.67–5.74s`** | **`$0.195 – $0.31`** | Full exact NUTS (`21.6k` draws, `5/5` equivalence gates PASS) |
+
+---
+
+## Quickstart
+
+### CLI (`wb`)
+
+All `wb` commands support `--json` and emit the uniform `CliEnvelope` (`0` OK, `2` schema/usage, `3` gate failed, `4` `--max-budget-usd` guard tripped, `5` missing data/backend):
+
+```bash
+# Full machine-readable discovery of commands, schemas, plugins, and store status
+wb describe --json
+
+# Inspect canonical JSON schemas & structured red-team quarantine log
+wb schema run-spec --json
+wb issues --json
+
+# Run a $0 synthetic orbital injection-recovery smoke test locally
+wb mocks --true-alpha-grav 0.0 --n-pairs 400 --json
+
+# Dry-run or execute a declarative RunSpec with fail-closed budget protection
+wb fit --spec packages/gaia-dr4-wb/specs/primary_v1p1.json --backend local-map --max-budget-usd 0.50 --json
+
+# Deterministically synthesize release JSON + interactive HTML report
+wb synthesize --results-dir ./fit_outputs --out ./release --json
+```
+
+### Python API
+
+```python
+from pathlib import Path
+from gaia_dr4_wb import RunSpec, run_fit_from_spec
+from gaia_dr4_wb.catalog.export import load_catalog
+
+spec = RunSpec.model_validate_json(Path("packages/gaia-dr4-wb/specs/primary_v1p1.json").read_text())
+df = load_catalog(Path("dr4_wb_primary_catalog.parquet"))
+
+result = run_fit_from_spec(df, spec.model_copy(update={"sampler": "local-map"}))
+assert result.gate.converged and not result.gate.quarantined
+print(result.parameters["alpha_grav"], result.verdict)
+```
+
+---
+
+## Agent & Developer Guides
+- Agent Contract: [`AGENTS.md`](AGENTS.md)
+- Drop-in Agent Skill: [`skills/gaia-dr4-wb/SKILL.md`](skills/gaia-dr4-wb/SKILL.md)
+- Megakernel Implementation (`meganuts`): [`src/gaia_dr4_wb/inference/megakernel/README.md`](src/gaia_dr4_wb/inference/megakernel/README.md)

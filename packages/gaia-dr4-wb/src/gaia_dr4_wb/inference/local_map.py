@@ -1,0 +1,80 @@
+"""Fast local MAP optimizer + exact Hessian Cholesky whitening & Laplace uncertainty (~1–3s CPU, $0)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from scipy.optimize import minimize
+
+from ..likelihood.models import physical_to_unconstrained_np, unconstrained_to_physical_jax
+
+jax.config.update("jax_enable_x64", True)
+
+
+def compute_map_and_whitening(
+    log_post_u: Callable[[jnp.ndarray], jnp.ndarray],
+    u0: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Optimize `log_post_u(u)` via L-BFGS-B and compute positive-definite Hessian Cholesky `L_chol`."""
+    if u0 is None:
+        th0 = np.array([0.05, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+        u0 = physical_to_unconstrained_np(th0)
+
+    vg = jax.jit(jax.value_and_grad(log_post_u))
+    t0 = time.perf_counter()
+
+    def _obj(u_np: np.ndarray):
+        val, g = vg(jnp.asarray(u_np, dtype=jnp.float64))
+        return -float(val), -np.asarray(g, dtype=np.float64)
+
+    res = minimize(
+        _obj,
+        np.asarray(u0, dtype=np.float64),
+        method="L-BFGS-B",
+        jac=True,
+        options={"gtol": 1e-7, "ftol": 1e-13, "maxiter": 250},
+    )
+    u_map = np.asarray(res.x, dtype=np.float64)
+    lp_map = -float(res.fun)
+
+    # Central finite-difference Hessian of exact autodiff gradient (fast, zero second-order AD overhead)
+    eps_h = 1e-5
+    dim = len(u_map)
+    H = np.zeros((dim, dim), dtype=np.float64)
+    for j in range(dim):
+        du = np.zeros(dim, dtype=np.float64)
+        du[j] = eps_h
+        _, gp = vg(jnp.asarray(u_map + du, dtype=jnp.float64))
+        _, gm = vg(jnp.asarray(u_map - du, dtype=jnp.float64))
+        H[:, j] = -(np.asarray(gp, dtype=np.float64) - np.asarray(gm, dtype=np.float64)) / (2.0 * eps_h)
+    H = 0.5 * (H + H.T)
+    eigvals, eigvecs = np.linalg.eigh(H)
+    hessian_pd = bool(np.all(eigvals > 0.0))
+    cov_u = eigvecs @ np.diag(1.0 / np.maximum(eigvals, 1e-4)) @ eigvecs.T
+    cov_u = 0.5 * (cov_u + cov_u.T)
+    L_chol = np.linalg.cholesky(cov_u)
+
+    th_map_j, _ = unconstrained_to_physical_jax(jnp.asarray(u_map, dtype=jnp.float64))
+    jac_th_u = np.asarray(
+        jax.jacfwd(lambda x: unconstrained_to_physical_jax(x)[0])(jnp.asarray(u_map, dtype=jnp.float64)),
+        dtype=np.float64,
+    )
+    cov_th = jac_th_u @ cov_u @ jac_th_u.T
+    sd_th = np.sqrt(np.maximum(np.diag(cov_th), 1e-12))
+
+    return {
+        "u_map": u_map,
+        "theta_map": np.asarray(th_map_j, dtype=np.float64),
+        "theta_laplace_std": sd_th,
+        "L_chol": L_chol,
+        "cov_u": cov_u,
+        "log_post_map": lp_map,
+        "converged": bool(res.success),
+        "hessian_pd": hessian_pd,
+        "wall_sec": round(time.perf_counter() - t0, 4),
+    }

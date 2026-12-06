@@ -1,0 +1,447 @@
+{
+  "columns": [
+    {
+      "description": "Gaia DR4 source_id of primary star",
+      "dtype": "int64",
+      "name": "source_id_1",
+      "nullable": false,
+      "units": "id"
+    },
+    {
+      "description": "Gaia DR4 source_id of secondary star",
+      "dtype": "int64",
+      "name": "source_id_2",
+      "nullable": false,
+      "units": "id"
+    },
+    {
+      "description": "ICRS right ascension of star 1 (J2017.5)",
+      "dtype": "float64",
+      "name": "ra_1",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "ICRS declination of star 1 (J2017.5)",
+      "dtype": "float64",
+      "name": "dec_1",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "ICRS right ascension of star 2 (J2017.5)",
+      "dtype": "float64",
+      "name": "ra_2",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "ICRS declination of star 2 (J2017.5)",
+      "dtype": "float64",
+      "name": "dec_2",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "Galactic longitude of star 1",
+      "dtype": "float64",
+      "name": "l_gal_1",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "Galactic latitude of star 1",
+      "dtype": "float64",
+      "name": "b_gal_1",
+      "nullable": true,
+      "units": "deg"
+    },
+    {
+      "description": "Inverse-variance weighted common pair distance 1000/plx_sys",
+      "dtype": "float64",
+      "name": "d_pc",
+      "nullable": true,
+      "units": "pc"
+    },
+    {
+      "description": "Inverse-variance weighted systemic parallax",
+      "dtype": "float64",
+      "name": "plx_sys",
+      "nullable": true,
+      "units": "mas"
+    },
+    {
+      "description": "Uncertainty on systemic parallax",
+      "dtype": "float64",
+      "name": "plx_sys_err",
+      "nullable": true,
+      "units": "mas"
+    },
+    {
+      "description": "Exact chord angular separation",
+      "dtype": "float64",
+      "name": "theta_arcsec",
+      "nullable": true,
+      "units": "arcsec"
+    },
+    {
+      "description": "Projected physical separation at d_pc",
+      "dtype": "float64",
+      "name": "s_au",
+      "nullable": true,
+      "units": "AU"
+    },
+    {
+      "description": "Observed Gaia G magnitude of star 1",
+      "dtype": "float32",
+      "name": "g_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Observed Gaia G magnitude of star 2",
+      "dtype": "float32",
+      "name": "g_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Observed Gaia BP-RP color of star 1",
+      "dtype": "float64",
+      "name": "bp_rp_obs_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Observed Gaia BP-RP color of star 2",
+      "dtype": "float64",
+      "name": "bp_rp_obs_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "3D-dust dereddened BP-RP color of star 1",
+      "dtype": "float64",
+      "name": "bp_rp_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "3D-dust dereddened BP-RP color of star 2",
+      "dtype": "float64",
+      "name": "bp_rp_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Lallement+22/Vergely+22 3D cumulative A_550 at shared pair (l,b,d)",
+      "dtype": "float64",
+      "name": "a550_pair",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Babusiaux+18 3D-dust A_G for star 1",
+      "dtype": "float64",
+      "name": "ag_3d_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Babusiaux+18 3D-dust A_G for star 2",
+      "dtype": "float64",
+      "name": "ag_3d_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "3D-dust extinction-corrected absolute M_G of star 1",
+      "dtype": "float64",
+      "name": "m_g_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "3D-dust extinction-corrected absolute M_G of star 2",
+      "dtype": "float64",
+      "name": "m_g_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Vertical offset of star 1 from empirical DR4 single-star MS ridge",
+      "dtype": "float64",
+      "name": "cmd_delta_mg_dr4_1",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Vertical offset of star 2 from empirical DR4 single-star MS ridge",
+      "dtype": "float64",
+      "name": "cmd_delta_mg_dr4_2",
+      "nullable": true,
+      "units": "mag"
+    },
+    {
+      "description": "Metallicity [M/H] estimate for star 1",
+      "dtype": "float64",
+      "name": "mh_1",
+      "nullable": true,
+      "units": "dex"
+    },
+    {
+      "description": "Metallicity [M/H] estimate for star 2",
+      "dtype": "float64",
+      "name": "mh_2",
+      "nullable": true,
+      "units": "dex"
+    },
+    {
+      "description": "Primary stellar mass",
+      "dtype": "float64",
+      "name": "mass_1",
+      "nullable": true,
+      "units": "Msun"
+    },
+    {
+      "description": "Secondary stellar mass",
+      "dtype": "float64",
+      "name": "mass_2",
+      "nullable": true,
+      "units": "Msun"
+    },
+    {
+      "description": "Total binary mass mass_1 + mass_2",
+      "dtype": "float64",
+      "name": "m_tot",
+      "nullable": true,
+      "units": "Msun"
+    },
+    {
+      "description": "Wide-binary mass ratio min(m1,m2)/max(m1,m2)",
+      "dtype": "float64",
+      "name": "q_wide",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Perspective-corrected sky-plane velocity parallel to pair separation",
+      "dtype": "float64",
+      "name": "v_par",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Perspective-corrected sky-plane velocity perpendicular to pair separation",
+      "dtype": "float64",
+      "name": "v_perp",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Perspective-corrected total sky-plane relative velocity",
+      "dtype": "float64",
+      "name": "v_sky",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Newtonian circular speed sqrt(G M_tot / s)",
+      "dtype": "float64",
+      "name": "v_circ",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Trace-based isotropic 1D sky-plane velocity error",
+      "dtype": "float64",
+      "name": "sigma_v_sky_rms",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Formal 1D error on v_par",
+      "dtype": "float64",
+      "name": "sig_v_par",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Formal 1D error on v_perp",
+      "dtype": "float64",
+      "name": "sig_v_perp",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Dimensionless v_par / v_circ",
+      "dtype": "float64",
+      "name": "vpar_tilde",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Dimensionless v_perp / v_circ",
+      "dtype": "float64",
+      "name": "vperp_tilde",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Dimensionless v_sky / v_circ",
+      "dtype": "float64",
+      "name": "v_tilde",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Newtonian acceleration G M_tot / s^2",
+      "dtype": "float64",
+      "name": "a_n",
+      "nullable": true,
+      "units": "m/s^2"
+    },
+    {
+      "description": "Perspective-corrected 3D radial velocity difference",
+      "dtype": "float64",
+      "name": "drv_corr",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Uncertainty on drv_corr",
+      "dtype": "float64",
+      "name": "drv_err",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Systemic tangential space velocity",
+      "dtype": "float64",
+      "name": "v_sys_t_kms",
+      "nullable": true,
+      "units": "km/s"
+    },
+    {
+      "description": "Gaia DR4 RUWE of star 1",
+      "dtype": "float32",
+      "name": "ruwe_1",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Gaia DR4 RUWE of star 2",
+      "dtype": "float32",
+      "name": "ruwe_2",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Hygiene-passing RVS epoch count for star 1",
+      "dtype": "float64",
+      "name": "rv_n_good_1",
+      "nullable": true,
+      "units": "count"
+    },
+    {
+      "description": "Hygiene-passing RVS epoch count for star 2",
+      "dtype": "float64",
+      "name": "rv_n_good_2",
+      "nullable": true,
+      "units": "count"
+    },
+    {
+      "description": "Student-t nu=4 RVS scatter excess for star 1",
+      "dtype": "float64",
+      "name": "rv_t4_excess_1",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Student-t nu=4 RVS scatter excess for star 2",
+      "dtype": "float64",
+      "name": "rv_t4_excess_2",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Student-t nu=4 linear RV acceleration SNR for star 1",
+      "dtype": "float64",
+      "name": "rv_slope_snr_1",
+      "nullable": true,
+      "units": "sigma"
+    },
+    {
+      "description": "Student-t nu=4 linear RV acceleration SNR for star 2",
+      "dtype": "float64",
+      "name": "rv_slope_snr_2",
+      "nullable": true,
+      "units": "sigma"
+    },
+    {
+      "description": "AGIS along-scan transit count for star 1",
+      "dtype": "float64",
+      "name": "ea_n_tr_1",
+      "nullable": true,
+      "units": "count"
+    },
+    {
+      "description": "AGIS along-scan transit count for star 2",
+      "dtype": "float64",
+      "name": "ea_n_tr_2",
+      "nullable": true,
+      "units": "count"
+    },
+    {
+      "description": "Student-t nu=4 AL astrometric excess for star 1",
+      "dtype": "float64",
+      "name": "ea_t4_excess_1",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Student-t nu=4 AL astrometric excess for star 2",
+      "dtype": "float64",
+      "name": "ea_t4_excess_2",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "7-parameter AL astrometric acceleration SNR for star 1",
+      "dtype": "float64",
+      "name": "ea_acc_snr_t4_1",
+      "nullable": true,
+      "units": "sigma"
+    },
+    {
+      "description": "7-parameter AL astrometric acceleration SNR for star 2",
+      "dtype": "float64",
+      "name": "ea_acc_snr_t4_2",
+      "nullable": true,
+      "units": "sigma"
+    },
+    {
+      "description": "Membership in v1.1 strict clean primary sample (N=6,061)",
+      "dtype": "bool",
+      "name": "in_strict_clean",
+      "nullable": true,
+      "units": "flag"
+    },
+    {
+      "description": "Empirical shifted-sky chance-alignment prior probability",
+      "dtype": "float64",
+      "name": "p_bg_prior",
+      "nullable": true,
+      "units": "1"
+    },
+    {
+      "description": "Equal-area 12-patch jackknife sky region index (0..11)",
+      "dtype": "int64",
+      "name": "sky_patch",
+      "nullable": true,
+      "units": "index"
+    }
+  ],
+  "n_columns": 63,
+  "version": "1.1.0"
+}

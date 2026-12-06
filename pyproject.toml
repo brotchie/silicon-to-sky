@@ -1,0 +1,60 @@
+[project]
+name = "silicon-to-sky"
+version = "0.1.0"
+description = "GPU-accelerated astronomy, astrophysics, and Bayesian inference packages — from bare-metal CUDA silicon to sky surveys."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+authors = [
+    { name = "silicon-to-sky Contributors" },
+]
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff==0.17.6",
+    "pyright>=1.1",
+]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+meganuts = { workspace = true }
+gaia-dr4-io = { workspace = true }
+gaia-dr4-epochs = { workspace = true }
+gaia-dr4-wb = { workspace = true }
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF100"]
+# E501/E741/B008/SIM108: scientific math readability & Typer option defaults.
+ignore = ["E501", "E741", "B008", "SIM108"]
+
+[tool.ruff.lint.per-file-ignores]
+"*/__init__.py" = ["F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = false
+line-ending = "lf"
+
+[tool.pytest.ini_options]
+testpaths = [
+    "packages/meganuts/tests",
+    "packages/gaia-dr4-io/tests",
+    "packages/gaia-dr4-epochs/tests",
+    "packages/gaia-dr4-wb/tests",
+]
+markers = [
+    "contract: schema, CLI JSON envelope, and fail-closed contract tests",
+    "oracle: synthetic physical oracle and injection-recovery tests",
+    "parity: analytical, autodiff, and CPU/CUDA equivalence parity tests",
+    "smoke: fast local end-to-end smoke calibration tests",
+    "slow: longer-running tests skipped in fast CI",
+]

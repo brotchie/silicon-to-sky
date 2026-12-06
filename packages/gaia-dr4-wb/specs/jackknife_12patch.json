@@ -1,0 +1,10 @@
+{
+  "suite": "jackknife_12patch",
+  "description": "12-patch equal-area leave-one-out sky jackknife verifying spatial systematic stability.",
+  "base": {
+    "mass_model": "eem2022",
+    "likelihood": "bspline6d",
+    "sampler": "local-map"
+  },
+  "patches": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}

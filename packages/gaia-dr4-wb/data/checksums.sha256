@@ -1,0 +1,6 @@
+# SHA-256 manifest for external Gaia DR4 Wide Binaries v1.1 release bundle assets
+# Populated at release packaging time (Zenodo / HuggingFace release archive); verified by `dr4 verify-cache` & `wb catalog validate`.
+# Assets:
+#   dr4_wb_primary_catalog.parquet   (63-col v1.1 primary catalog, N=6,061)
+#   dust/lallement22_lbd_300pc.npz   (Lallement+22 / Vergely+22 5pc 3D dust sub-grid, Zenodo 10405177)
+#   hwang24/hwang24_mlp_weights.npz  (Hwang+24 dynamical HR-diagram MLP weights, arXiv:2308.08584)

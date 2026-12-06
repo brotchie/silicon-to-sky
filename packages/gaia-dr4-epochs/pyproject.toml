@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gaia-dr4-epochs"
+version = "0.1.0"
+description = "Pure NumPy/SciPy Gaia DR4 raw AGIS along-scan astrometry and RVS per-transit WLS, Student-t, and Fisher sensitivity kernels."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+authors = [
+    { name = "silicon-to-sky Contributors" },
+]
+keywords = ["gaia", "dr4", "astrometry", "radial-velocity", "agis", "fisher-matrix", "astronomy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pyarrow>=15.0",
+    "gaia-dr4-io>=0.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gaia_dr4_epochs"]

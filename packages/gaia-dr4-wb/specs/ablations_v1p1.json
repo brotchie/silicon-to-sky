@@ -1,0 +1,16 @@
+{
+  "suite": "ablations_v1p1",
+  "description": "Declarative v1.1 systematic ablation matrix (zero Python code edits required).",
+  "specs": [
+    {"name": "primary_eem2022", "mass_model": "eem2022", "fit_beta_e": true, "symmetric_qumond_triples": true, "f_dark_wd_raw": 0.12, "sampler": "local-map"},
+    {"name": "mass_mamajek_v1", "mass_model": "mamajek_v1", "fit_beta_e": true, "symmetric_qumond_triples": true, "f_dark_wd_raw": 0.12, "sampler": "local-map"},
+    {"name": "mass_hwang24_mc", "mass_model": "hwang24_mc", "fit_beta_e": true, "symmetric_qumond_triples": true, "f_dark_wd_raw": 0.12, "sampler": "local-map"},
+    {"name": "fixed_beta_e_zero", "mass_model": "eem2022", "fit_beta_e": false, "symmetric_qumond_triples": true, "f_dark_wd_raw": 0.12, "sampler": "local-map"},
+    {"name": "no_dark_wd_triples", "mass_model": "eem2022", "fit_beta_e": true, "symmetric_qumond_triples": true, "f_dark_wd_raw": 0.0, "sampler": "local-map"},
+    {"name": "asym_newton_triples", "mass_model": "eem2022", "fit_beta_e": true, "symmetric_qumond_triples": false, "f_dark_wd_raw": 0.12, "sampler": "local-map"},
+    {"name": "simple_mond_interp", "mass_model": "eem2022", "gravity_interp": "simple", "sampler": "local-map"},
+    {"name": "hemisphere_north", "mass_model": "eem2022", "sky_hemisphere": "north", "sampler": "local-map"},
+    {"name": "hemisphere_south", "mass_model": "eem2022", "sky_hemisphere": "south", "sampler": "local-map"},
+    {"name": "exact3d_qr_gh3_excess", "mass_model": "eem2022", "likelihood": "exact3d_qr", "aniso_mode": "gh3_excess", "sampler": "local-map"}
+  ]
+}

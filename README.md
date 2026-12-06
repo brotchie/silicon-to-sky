@@ -1,0 +1,48 @@
+# silicon-to-sky
+
+> **Bare-metal GPU acceleration and exact Bayesian inference packages for astronomy, astrophysics, and cosmology.**
+
+`silicon-to-sky` is a clean `uv` workspace of modular, composable open-source Python, C++17, and CUDA packages designed to run modern survey-scale physics `100×–10,000×` faster on single GPUs instead of burning CPU clusters—without trading away mathematical exactness.
+
+---
+
+## Packages
+
+| Package | PyPI / Import | CLI | Purpose |
+|---|---|---|---|
+| [`packages/meganuts`](packages/meganuts/) | `meganuts` | `meganuts` | Domain-agnostic header-only persistent CUDA & C++17 megakernel NUTS engine (`93.3×` exact A100 speedup) + fail-closed 5-gate posterior equivalence verifier. |
+| [`packages/gaia-dr4-io`](packages/gaia-dr4-io/) | `gaia-dr4-io` | `dr4` | Three-tier ESA Gaia DR4 Parquet & epoch data store (`bundle`, live CDN77 `O(log N)` HTTP-Range, 4-level pruned `local-nas`) with exact `source_id >> 35` HEALPix routing. |
+| [`packages/gaia-dr4-epochs`](packages/gaia-dr4-epochs/) | `gaia-dr4-epochs` | — | Pure NumPy/SciPy raw AGIS along-scan 5p/7p WLS, Student-$t$ ($\nu=4$) outlier excess, scan-angle blending, and Schur-complement Fisher sensitivity kernels. |
+| [`packages/gaia-dr4-wb`](packages/gaia-dr4-wb/) | `gaia-dr4-wb` | `wb` | Gaia DR4 wide-binary gravity & orbital population inference: 3D dust, pluggable mass relations, $C^2$ 6D cubic B-spline likelihoods, `meganuts` megakernel backend, and deterministic synthesis. |
+
+---
+
+## Quickstart
+
+```bash
+# Install all workspace packages + dev tools (Python >= 3.12, uv)
+uv sync --all-packages --extra dev
+
+# Run lint, format check, full test suite, CLI smoke tests, and wheel builds
+make check
+
+# Machine-readable CLI self-discovery
+uv run meganuts info --json
+uv run dr4 describe --json
+uv run wb describe --json
+```
+
+---
+
+## Design Principles
+
+1. **Silicon-first, exact-posterior-always:** Optimize down to L1/L2 cache locality, Morton ordering, active-tile pre-contraction, and persistent CUDA megakernels—while enforcing fail-closed equivalence (`R̂ <= 1.01`, `0` divergences, `C2ST AUC < 0.52`).
+2. **Zero data or binaries in git:** Never commit `.parquet`, `.npz`, `.h5`, `.fits`, `.so`, `.o`, or `.ptx` files. Compile native kernels on demand and fetch survey data via checksummed stores.
+3. **Agent-native ergonomics:** Every package ships a `README.md`, concise `AGENTS.md` contract, drop-in `skills/<pkg>/SKILL.md` playbook, PEP 561 `py.typed` marker, and structured `--json` CLI envelopes with deterministic exit codes (`0, 2, 3, 4, 5`).
+
+---
+
+## Documentation & Guides
+- Monorepo Agent Contract: [`AGENTS.md`](AGENTS.md)
+- Contributing & Standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)

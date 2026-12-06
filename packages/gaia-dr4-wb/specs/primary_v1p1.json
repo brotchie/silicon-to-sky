@@ -1,0 +1,20 @@
+{
+  "name": "primary_v1p1",
+  "description": "Gaia DR4 wide-binary v1.1 primary flagship fit: EEM 2022 + 6D Beta e_max=0.999 + symmetric QUMOND triples + 12% dark WDs",
+  "model_family": "model_a_alpha_grav",
+  "mass_model": "eem2022",
+  "likelihood": "bspline6d",
+  "table_dtype": "float32",
+  "e_max": 0.999,
+  "fit_beta_e": true,
+  "symmetric_qumond_triples": true,
+  "f_dark_wd_raw": 0.12,
+  "g_ext_over_a0": 1.8,
+  "gravity_interp": "mls",
+  "vt_max": 2.5,
+  "sky_hemisphere": "all",
+  "sampler": "psis-is",
+  "is_draws": 32768,
+  "seed": 20261206,
+  "max_budget_usd": 1.0
+}

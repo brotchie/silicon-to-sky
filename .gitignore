@@ -1,0 +1,52 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments & packaging
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+
+# Native C++ / CUDA compiled binaries (never commit compiled artifacts)
+*.so
+*.dylib
+*.dll
+*.o
+*.obj
+*.a
+*.ptx
+*.cubin
+*.fatbin
+
+# Scientific data & large binary caches (zero data in git)
+*.parquet
+*.npz
+*.npy
+*.h5
+*.hdf5
+*.fits
+*.fits.gz
+*.pkl
+*.pickle
+/data/
+/data_cache/
+/scratch/
+/outputs/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+.env
+.env.*

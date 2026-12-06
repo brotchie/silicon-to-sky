@@ -1,0 +1,11 @@
+{
+  "suite": "stress_mocks",
+  "description": "Newtonian (alpha_grav=0) and QUMOND (alpha_grav=1) synthetic injection-recovery stress mocks.",
+  "n_pairs": 1500,
+  "cases": [
+    {"name": "mock_newton_0", "true_alpha_grav": 0.0, "seed": 1001},
+    {"name": "mock_newton_1", "true_alpha_grav": 0.0, "seed": 1002},
+    {"name": "mock_qumond_0", "true_alpha_grav": 1.0, "seed": 2001},
+    {"name": "mock_qumond_1", "true_alpha_grav": 1.0, "seed": 2002}
+  ]
+}
