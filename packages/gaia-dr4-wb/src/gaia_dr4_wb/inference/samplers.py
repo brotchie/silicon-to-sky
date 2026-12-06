@@ -15,7 +15,7 @@ from scipy.special import gammaln
 from scipy.stats import qmc
 from scipy.stats import t as student_t
 
-from ..likelihood.models import unconstrained_to_physical_jax
+from ..likelihood.models import unconstrained_to_physical_jax, unconstrained_to_physical_model_b_jax
 
 jax.config.update("jax_enable_x64", True)
 DIM = 8
@@ -54,17 +54,19 @@ def run_sobol_psis_is(
     seed: int = 20261206,
 ) -> dict[str, Any]:
     """Track B7 Horse-Race Winner: forward-only Scrambled Sobol Student-t_6 IS + PSIS `k_hat` gate (9.8s A100, 5-GATE PASS!)."""
+    dim = len(u_map)
+    u_to_phys = unconstrained_to_physical_model_b_jax if dim == 11 else unconstrained_to_physical_jax
     L_prop = L_chol * scale_inflate
     log_det_L = float(np.sum(np.log(np.diag(L_prop))))
     m_pow = int(round(math.log2(n_draws)))
     n_use = 1 << m_pow
-    sampler = qmc.Sobol(d=DIM, scramble=True, seed=seed)
+    sampler = qmc.Sobol(d=dim, scramble=True, seed=seed)
     u_qmc = np.clip(sampler.random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
     z_raw = student_t.ppf(u_qmc, df=df)
     u_draws = z_raw @ L_prop.T + u_map
 
-    log_q_const = gammaln(0.5 * (df + DIM)) - gammaln(0.5 * df) - 0.5 * DIM * math.log(df * math.pi) - log_det_L
-    log_q = log_q_const - 0.5 * (df + DIM) * np.log1p(np.sum(z_raw * z_raw, axis=-1) / df)
+    log_q_const = gammaln(0.5 * (df + dim)) - gammaln(0.5 * df) - 0.5 * dim * math.log(df * math.pi) - log_det_L
+    log_q = log_q_const - 0.5 * (df + dim) * np.log1p(np.sum(z_raw * z_raw, axis=-1) / df)
 
     lp_batch = jax.jit(jax.vmap(log_post_u))
     _ = lp_batch(jnp.asarray(u_draws[:chunk_size], dtype=jnp.float64)).block_until_ready()
@@ -82,7 +84,7 @@ def run_sobol_psis_is(
     w /= np.sum(w)
     ess = float(1.0 / np.sum(w * w))
     khat = psis_khat_approx(log_w)
-    th, _ = jax.vmap(unconstrained_to_physical_jax)(jnp.asarray(u_draws, dtype=jnp.float64))
+    th, _ = jax.vmap(u_to_phys)(jnp.asarray(u_draws, dtype=jnp.float64))
     return {
         "samples_flat": np.asarray(th, dtype=np.float64),
         "weights": w,

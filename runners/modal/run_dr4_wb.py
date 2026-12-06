@@ -14,7 +14,8 @@ from typing import Any
 
 import modal
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+_HERE = Path(__file__).resolve()
+REPO_ROOT = _HERE.parents[2] if len(_HERE.parents) > 2 else _HERE.parent
 SPECS_DIR = REPO_ROOT / "packages" / "gaia-dr4-wb" / "specs"
 
 # Modal GPU hourly rates (compute + 4 vCPU + 32/16 GB RAM)
@@ -29,8 +30,11 @@ cuda_image = (
     modal.Image.from_registry("nvidia/cuda:12.4.1-devel-ubuntu22.04", add_python="3.12")
     .apt_install("g++", "git")
     .pip_install("uv")
-    .add_local_dir(str(REPO_ROOT / "packages"), remote_path="/workspace/packages", copy=True)
-    .run_commands(
+)
+if modal.is_local():
+    cuda_image = cuda_image.add_local_dir(
+        str(REPO_ROOT / "packages"), remote_path="/workspace/packages", copy=True
+    ).run_commands(
         "uv pip install --system "
         "/workspace/packages/meganuts "
         "/workspace/packages/gaia-dr4-io "
@@ -38,7 +42,6 @@ cuda_image = (
         "'/workspace/packages/gaia-dr4-wb[gpu]' "
         "'jax[cuda12]>=0.4.30'"
     )
-)
 
 
 def _expand_suite_specs(
@@ -52,10 +55,11 @@ def _expand_suite_specs(
 
     def _add(raw: dict[str, Any]) -> None:
         item = dict(raw)
-        # Use meganuts CUDA megakernel for all 6D B-spline Model A fits; fall back to PSIS-IS for exact3d_qr / Model B
+        # Use meganuts CUDA megakernel for all 8D 6D-B-spline Model A fits; fall back to PSIS-IS for exact3d_qr / Model B / fixed beta_e
         is_mk_compatible = (
             item.get("model_family", "model_a_alpha_grav") == "model_a_alpha_grav"
             and item.get("likelihood", "bspline6d") == "bspline6d"
+            and item.get("fit_beta_e", True) is True
         )
         if is_mk_compatible:
             item["sampler"] = "cuda-megakernel"
@@ -63,7 +67,10 @@ def _expand_suite_specs(
             item["n_warmup"] = n_warmup
             item["n_samples"] = n_samples
         else:
-            item["sampler"] = "psis-is"
+            item["sampler"] = "whitened-nuts"
+            item["n_chains"] = 4
+            item["n_warmup"] = 100
+            item["n_samples"] = 400
         specs.append(item)
 
     if suite in ("primary", "all"):
@@ -135,10 +142,11 @@ def _run_suite_impl(
     hwang24_bytes: bytes | None,
     compute_evidence: bool,
 ) -> dict[str, Any]:
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
     from gaia_dr4_wb.catalog.export import load_catalog
     from gaia_dr4_wb.contracts import RunSpec
     from gaia_dr4_wb.inference.nuts_runner import run_fit_from_spec
-    from gaia_dr4_wb.likelihood.grid_bspline import build_pure_kepler_6d_beta_tables
+    from gaia_dr4_wb.likelihood.grid_bspline import build_pure_kepler_6d_gpu_jax
 
     t0 = time.perf_counter()
     work = Path("/tmp/wb_bundle")
@@ -160,8 +168,11 @@ def _run_suite_impl(
     for raw in spec_dicts:
         spec = RunSpec.model_validate(raw)
         if spec.e_max not in tab6_cache:
-            tab6_cache[spec.e_max] = build_pure_kepler_6d_beta_tables(
-                n_orbits=2_097_152, seed=20261204, e_max=spec.e_max
+            t_tab = time.perf_counter()
+            tab6_cache[spec.e_max] = build_pure_kepler_6d_gpu_jax(n_orbits=2_097_152, seed=20261204, e_max=spec.e_max)
+            print(
+                f"[modal] built 6D B-spline table (e_max={spec.e_max}) in {time.perf_counter() - t_tab:.1f}s",
+                flush=True,
             )
         do_ev = compute_evidence and spec.model_family == "model_a_alpha_grav"
         res = run_fit_from_spec(

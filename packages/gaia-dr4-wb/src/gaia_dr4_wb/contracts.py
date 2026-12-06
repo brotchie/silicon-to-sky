@@ -106,7 +106,7 @@ class ConvergenceGate(BaseModel):
             reasons.append("optimizer_converged=False")
         if self.hessian_pd is False:
             reasons.append("hessian_pd=False")
-        self.failure_reasons = reasons
+        self.failure_reasons = list(dict.fromkeys(reasons))
         if reasons:
             self.converged = False
             self.quarantined = True

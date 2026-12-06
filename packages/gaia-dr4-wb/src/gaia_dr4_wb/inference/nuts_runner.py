@@ -181,7 +181,7 @@ def run_fit_from_spec(
         )
     elif spec.sampler == "psis-is":
         o = run_sobol_psis_is(lp_u, u_map, L_chol, n_draws=spec.is_draws, seed=spec.seed)
-        params = _summarize_weighted(o["samples_flat"], o["weights"])
+        params = _summarize_weighted(o["samples_flat"], o["weights"], param_names=pnames)
         gate = ConvergenceGate(
             converged=o["psis_khat"] < 0.50 and o["ess_is"] >= 400.0,
             psis_khat=o["psis_khat"],
