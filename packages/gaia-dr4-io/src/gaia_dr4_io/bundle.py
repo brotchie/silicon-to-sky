@@ -77,7 +77,8 @@ class BundleStore:
         cols = ", ".join(columns) if columns else "*"
         lim = f" LIMIT {int(limit)}" if limit is not None else ""
         q = f"SELECT {cols} FROM read_parquet('{cat_path.as_posix()}') WHERE {sql_where}{lim}"
-        return duckdb.sql(q).arrow()
+        res = duckdb.sql(q).arrow()
+        return res.read_all() if isinstance(res, pa.RecordBatchReader) else res
 
     def fetch_epochs(
         self,

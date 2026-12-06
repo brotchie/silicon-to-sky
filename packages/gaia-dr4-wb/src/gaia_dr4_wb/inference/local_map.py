@@ -11,7 +11,12 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
-from ..likelihood.models import physical_to_unconstrained_np, unconstrained_to_physical_jax
+from ..likelihood.models import (
+    physical_to_unconstrained_model_b_np,
+    physical_to_unconstrained_np,
+    unconstrained_to_physical_jax,
+    unconstrained_to_physical_model_b_jax,
+)
 
 jax.config.update("jax_enable_x64", True)
 
@@ -19,11 +24,18 @@ jax.config.update("jax_enable_x64", True)
 def compute_map_and_whitening(
     log_post_u: Callable[[jnp.ndarray], jnp.ndarray],
     u0: np.ndarray | None = None,
+    model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Optimize `log_post_u(u)` via L-BFGS-B and compute positive-definite Hessian Cholesky `L_chol`."""
+    is_model_b = model_family == "model_b_binned_gamma"
+    u_to_phys = unconstrained_to_physical_model_b_jax if is_model_b else unconstrained_to_physical_jax
     if u0 is None:
-        th0 = np.array([0.05, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
-        u0 = physical_to_unconstrained_np(th0)
+        if is_model_b:
+            th0 = np.array([1.0, 1.0, 1.0, 1.0, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+            u0 = physical_to_unconstrained_model_b_np(th0)
+        else:
+            th0 = np.array([0.05, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+            u0 = physical_to_unconstrained_np(th0)
 
     vg = jax.jit(jax.value_and_grad(log_post_u))
     t0 = time.perf_counter()
@@ -59,9 +71,9 @@ def compute_map_and_whitening(
     cov_u = 0.5 * (cov_u + cov_u.T)
     L_chol = np.linalg.cholesky(cov_u)
 
-    th_map_j, _ = unconstrained_to_physical_jax(jnp.asarray(u_map, dtype=jnp.float64))
+    th_map_j, _ = u_to_phys(jnp.asarray(u_map, dtype=jnp.float64))
     jac_th_u = np.asarray(
-        jax.jacfwd(lambda x: unconstrained_to_physical_jax(x)[0])(jnp.asarray(u_map, dtype=jnp.float64)),
+        jax.jacfwd(lambda x: u_to_phys(x)[0])(jnp.asarray(u_map, dtype=jnp.float64)),
         dtype=np.float64,
     )
     cov_th = jac_th_u @ cov_u @ jac_th_u.T

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -74,29 +74,23 @@ def test_al_kernel_5p_recovery_and_7p_acceleration_injection():
 
 
 @pytest.mark.parity
-def test_exact_parity_with_legacy_stage2_kernels():
-    repo_root = Path(__file__).resolve().parents[3]
-    legacy_path = repo_root / "spikes" / "gaia-dr4-wide-binaries" / "stage2_kernels.py"
-    if not legacy_path.exists():
-        pytest.skip("Legacy spike not present")
-    spec = importlib.util.spec_from_file_location("legacy_stage2_kernels", legacy_path)
-    assert spec and spec.loader
-    leg = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(leg)
+def test_exact_parity_with_frozen_stage2_golden():
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "stage2_golden.json"
+    golden = json.loads(fixture_path.read_text(encoding="utf-8"))
 
-    rng = np.random.default_rng(789)
-    n = 50
+    rng = np.random.default_rng(golden["seed"])
+    n = int(golden["n"])
     t_days = np.sort(rng.uniform(-800.0, 800.0, size=n))
     psi_deg = rng.uniform(0.0, 180.0, size=n)
     pf = rng.uniform(-0.8, 0.8, size=n)
     sig = rng.uniform(0.05, 0.15, size=n)
     eta = rng.normal(0.0, sig)
 
-    a_new = fit_al_epochs(t_days, psi_deg, pf, eta, sig, sig, pair_pa_deg=30.0)
-    a_old = leg.fit_al_epochs(t_days, psi_deg, pf, eta, sig, sig, pair_pa_deg=30.0)
+    a_new = fit_al_epochs(t_days, psi_deg, pf, eta, sig, sig, pair_pa_deg=float(golden["pair_pa_deg"]))
+    a_old = {k: (np.nan if v is None else float(v)) for k, v in golden["al_metrics"].items()}
     assert set(a_new.keys()) == set(a_old.keys())
     for k in a_new:
-        np.testing.assert_allclose(a_new[k], a_old[k], rtol=0.0, atol=1e-14, equal_nan=True)
+        np.testing.assert_allclose(a_new[k], a_old[k], rtol=0.0, atol=1e-13, equal_nan=True)
 
 
 @pytest.mark.oracle

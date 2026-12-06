@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sys
+import json
 from pathlib import Path
 
 import jax
@@ -59,30 +59,28 @@ def test_autodiff_vs_central_fd_and_adversarial_junk_padding():
 
 
 @pytest.mark.parity
-def test_6d_table_and_vjp_parity_with_legacy_wb_grid_jax():
-    """Lock exact <1e-12 parity between refactored 6D B-spline custom_vjp and legacy `wb_grid_jax.py`."""
-    tab_cpu = build_pure_kepler_6d_beta_tables(n_orbits=16_384, seed=20261204, e_max=0.999)
-    tab_jax = build_pure_kepler_6d_gpu_jax(n_orbits=16_384, seed=20261204, e_max=0.999)
+def test_6d_table_and_vjp_parity_with_frozen_golden():
+    """Lock exact <1e-12 parity between 6D B-spline custom_vjp and frozen legacy golden reference."""
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "bspline6d_golden.json"
+    golden = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    tab_cpu = build_pure_kepler_6d_beta_tables(
+        n_orbits=int(golden["n_orbits"]), seed=int(golden["table_seed"]), e_max=float(golden["e_max"])
+    )
+    tab_jax = build_pure_kepler_6d_gpu_jax(
+        n_orbits=int(golden["n_orbits"]), seed=int(golden["table_seed"]), e_max=float(golden["e_max"])
+    )
     np.testing.assert_allclose(tab_jax["pdf_pure_6d"], tab_cpu["pdf_pure_6d"], atol=1e-12, rtol=1e-12)
     np.testing.assert_allclose(tab_jax["z_pure_5d"], tab_cpu["z_pure_5d"], atol=1e-12, rtol=1e-12)
 
-    repo_root = Path(__file__).resolve().parents[3]
-    spike_dir = repo_root / "spikes" / "gaia-dr4-wide-binaries"
-    if not (spike_dir / "wb_grid_jax.py").exists():
-        pytest.skip("Legacy spike wb_grid_jax.py not present")
-    if str(spike_dir) not in sys.path:
-        sys.path.insert(0, str(spike_dir))
-    import wb_grid_jax as leg_grid
-
-    rng = np.random.default_rng(99)
+    rng = np.random.default_rng(int(golden["eval_seed"]))
     up = jnp.asarray(rng.uniform(0.1, 1.8, size=64), dtype=jnp.float64)
     ut = jnp.asarray(rng.uniform(0.1, 1.8, size=64), dtype=jnp.float64)
     ls = jnp.asarray(np.log(rng.uniform(0.025, 0.09, size=64)), dtype=jnp.float64)
     ae = jnp.asarray(rng.uniform(0.0, 1.8, size=64), dtype=jnp.float64)
-    ba = jnp.asarray(1.65, dtype=jnp.float64)
-    be = jnp.asarray(-0.18, dtype=jnp.float64)
+    ba = jnp.asarray(float(golden["ba"]), dtype=jnp.float64)
+    be = jnp.asarray(float(golden["be"]), dtype=jnp.float64)
     pp6_T = jnp.asarray(tab_cpu["pdf_pure_6d_pad_T"], dtype=jnp.float64)
 
     v_new = eval_pure_bspline_6d_inner_T_vjp(pp6_T, up, ut, ls, ae, ba, be)
-    v_old = leg_grid._eval_pure_bspline_6d_inner_T_vjp(pp6_T, up, ut, ls, ae, ba, be)
-    np.testing.assert_allclose(np.asarray(v_new), np.asarray(v_old), atol=1e-13, rtol=1e-13)
+    np.testing.assert_allclose(np.asarray(v_new), golden["v_golden"], atol=1e-13, rtol=1e-13)

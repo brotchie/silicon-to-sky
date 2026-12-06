@@ -24,6 +24,7 @@ LikelihoodKind = Literal["bspline6d", "polar_harmonic", "exact3d_qr"]
 SamplerBackend = Literal[
     "local-map",
     "local-cpu-nuts",
+    "cpp-cpu-nuts",
     "whitened-nuts",
     "fsm-nuts",
     "chees-hmc",

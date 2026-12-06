@@ -79,10 +79,10 @@ uv run wb fit --spec packages/gaia-dr4-wb/specs/primary_v1p1.json --backend psis
 
 ## Execution Order
 
-| Priority | Milestone | Effort | Unlocks |
-|---:|---|---:|---|
-| 1 | **M1: `meganuts` + `wb ablate --execute`** | ~0.5 day | One-command 65-fit suite on local CPU or Modal A100 (`$0.195`) |
-| 2 | **M5: Frozen Golden Parity Fixtures** | ~2 hrs | 100% non-skipping CI verification |
-| 3 | **M3: Model B ($\gamma_g$) + $\Delta \ln Z$** | ~0.5 day | Full paper headline metrics inside `wb` |
-| 4 | **M2: `wb catalog build`** | ~0.5 day | Raw Gaia DR4 → 63-column catalog from scratch |
-| 5 | **M4: Hosted Bundle Download** | ~2 hrs | Zero-friction laptop/CI reproduction (`~45 MB`) |
+| Priority | Milestone | Status | Unlocks |
+|---:|---|---|---|
+| 1 | **M1: `meganuts` + `wb ablate --execute`** | **Done** | One-command 65-fit suite on local CPU (`cpp-cpu-nuts`) or CUDA (`cuda-megakernel`) with atomic `--resume` |
+| 2 | **M5: Frozen Golden Parity Fixtures** | **Done** | 100% non-skipping CI verification (`0` skipped tests) |
+| 3 | **M3: Model B ($\gamma_g$) + $\Delta \ln Z$** | **Done** | 11D separation-binned $\gamma_g(s)$ + exact 7D Bayes factor inside `wb` |
+| 4 | **M2: `wb catalog build`** | **Done** | Raw Gaia DR4 `DR4Store` → schema-validated 63-column catalog |
+| 5 | **M4: Hosted Bundle Download** | **Client ready** *(Zenodo/HF upload deferred)* | `wb catalog fetch-bundle --base-url <url>` with atomic SHA-256 verification |

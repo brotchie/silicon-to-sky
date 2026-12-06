@@ -11,6 +11,7 @@ from ..nuts_runner import run_fit_from_spec
 ESTIMATED_COST_USD_PER_FIT: dict[str, float] = {
     "local-map": 0.0,
     "local-cpu-nuts": 0.0,
+    "cpp-cpu-nuts": 0.0,  # meganuts multi-threaded C++17 CPU mirror ($0 locally)
     "whitened-nuts": 0.0,
     "fsm-nuts": 0.0,
     "chees-hmc": 0.0,

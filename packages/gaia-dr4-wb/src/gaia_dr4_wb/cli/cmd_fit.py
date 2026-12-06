@@ -20,11 +20,13 @@ from ..contracts import (
     EXIT_USAGE,
     CliEnvelope,
     CliError,
+    FitResult,
     RunSpec,
 )
 from ..inference.backends import check_budget_guard, estimate_cost_usd
 from ..inference.mocks import run_mock_recovery
 from ..inference.nuts_runner import run_fit_from_spec
+from ..likelihood.grid_bspline import build_pure_kepler_6d_beta_tables
 
 
 def _apply_overrides(raw: dict, overrides: list[str]) -> dict:
@@ -50,6 +52,9 @@ def register_fit_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope
         dry_run: bool = typer.Option(False, "--dry-run", help="Validate spec, estimate cost, and exit without running"),
         max_budget_usd: float | None = typer.Option(
             None, "--max-budget-usd", help="Fail closed (exit 4) if cost exceeds cap"
+        ),
+        evidence: bool = typer.Option(
+            False, "--evidence", help="Also compute exact 7D Bayes factor delta_lnz_qumond_minus_newton"
         ),
         out: Path | None = typer.Option(None, "--out", help="Write atomic FitResult JSON"),
         as_json: bool = typer.Option(False, "--json"),
@@ -113,7 +118,7 @@ def register_fit_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope
                 st = open_store("bundle")
                 cat_path = st.get_asset_path("dr4_wb_primary_catalog.parquet")
             df = load_catalog(cat_path)
-            res = run_fit_from_spec(df, spec)
+            res = run_fit_from_spec(df, spec, compute_evidence=evidence)
             if out is not None:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 tmp = out.with_suffix(".tmp.json")
@@ -152,16 +157,42 @@ def register_fit_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope
 
     @app.command("ablate")
     def ablate_cmd(
-        suite: Path = typer.Option(..., "--suite", help="Path to ablation suite JSON"),
+        suite: Path = typer.Option(..., "--suite", help="Path to ablation or jackknife suite JSON"),
+        catalog: Path | None = typer.Option(None, "--catalog", help="Catalog Parquet/CSV path (used with --execute)"),
         backend: str = typer.Option("local-map", "--backend"),
         only: str | None = typer.Option(None, "--only", help="Comma-separated subset of spec names"),
         dry_run: bool = typer.Option(True, "--dry-run/--execute"),
+        out_dir: Path = typer.Option(Path("./ablation_results"), "--out-dir", help="Checkpoint output directory"),
+        resume: bool = typer.Option(True, "--resume/--no-resume", help="Skip already-converged hash-bound checkpoints"),
         max_budget_usd: float = typer.Option(2.0, "--max-budget-usd"),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Plan or execute a declarative ablation suite (`specs/ablations_v1p1.json`)."""
+        """Plan or execute a declarative ablation / 12-patch jackknife suite with atomic checkpoints."""
+        t0 = time.perf_counter()
         raw = json.loads(suite.read_text(encoding="utf-8"))
-        specs = [RunSpec.model_validate({**s, "sampler": backend}) for s in raw.get("specs", [])]
+        if "specs" in raw:
+            specs = [RunSpec.model_validate({**s, "sampler": backend}) for s in raw["specs"]]
+        elif "base" in raw and "patches" in raw:
+            base = dict(raw["base"])
+            specs = [
+                RunSpec.model_validate(
+                    {**base, "name": f"jackknife_patch_{int(p):02d}", "drop_sky_patch": int(p), "sampler": backend}
+                )
+                for p in raw["patches"]
+            ]
+        else:
+            emit_envelope(
+                CliEnvelope(
+                    ok=False,
+                    command="wb ablate",
+                    exit_code=EXIT_USAGE,
+                    error=CliError(
+                        code="INVALID_SUITE", message="Suite JSON must contain 'specs' or ('base' + 'patches')"
+                    ),
+                ),
+                as_json,
+            )
+
         if only:
             want = {x.strip() for x in only.split(",") if x.strip()}
             specs = [s for s in specs if s.name in want]
@@ -177,18 +208,84 @@ def register_fit_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope
                 ),
                 as_json,
             )
+        if dry_run:
+            emit_envelope(
+                CliEnvelope(
+                    ok=True,
+                    command="wb ablate",
+                    exit_code=EXIT_OK,
+                    provenance={"package_version": __version__, "suite": raw.get("suite")},
+                    metrics={"estimated_cost_usd": est_cost, "wall_sec": round(time.perf_counter() - t0, 4)},
+                    data={
+                        "dry_run": True,
+                        "n_specs": len(specs),
+                        "names": [s.name for s in specs],
+                        "estimated_cost_usd": est_cost,
+                    },
+                ),
+                as_json,
+            )
+
+        try:
+            cat_path = catalog
+            if cat_path is None:
+                st = open_store("bundle")
+                cat_path = st.get_asset_path("dr4_wb_primary_catalog.parquet")
+            df = load_catalog(cat_path)
+        except FileNotFoundError as exc:
+            emit_envelope(
+                CliEnvelope(
+                    ok=False,
+                    command="wb ablate",
+                    exit_code=EXIT_BACKEND_MISSING,
+                    error=CliError(
+                        code="CATALOG_MISSING",
+                        message=str(exc),
+                        fix_cmd="Pass --catalog <path> or set GAIA_DR4_BUNDLE_DIR",
+                    ),
+                ),
+                as_json,
+            )
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        tab6_cache: dict[float, dict] = {}
+        completed: list[str] = []
+        resumed: list[str] = []
+        quarantined: list[str] = []
+
+        for spec in specs:
+            ckpt = out_dir / f"{spec.name}_{spec.spec_hash()}.json"
+            if resume and ckpt.exists():
+                prev = FitResult.model_validate_json(ckpt.read_text(encoding="utf-8"))
+                if prev.gate.converged and not prev.gate.quarantined:
+                    resumed.append(spec.name)
+                    continue
+            if spec.e_max not in tab6_cache:
+                tab6_cache[spec.e_max] = build_pure_kepler_6d_beta_tables(
+                    n_orbits=2_097_152, seed=20261204, e_max=spec.e_max
+                )
+            res = run_fit_from_spec(df, spec, precomputed_tab6=tab6_cache[spec.e_max])
+            tmp = ckpt.with_suffix(".tmp.json")
+            tmp.write_text(res.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            tmp.replace(ckpt)
+            completed.append(spec.name)
+            if res.gate.quarantined:
+                quarantined.append(spec.name)
+
+        all_ok = len(quarantined) == 0
         emit_envelope(
             CliEnvelope(
-                ok=True,
+                ok=all_ok,
                 command="wb ablate",
-                exit_code=EXIT_OK,
-                provenance={"package_version": __version__, "suite": raw.get("suite")},
-                metrics={"estimated_cost_usd": est_cost},
+                exit_code=EXIT_OK if all_ok else EXIT_GATE_FAILED,
+                provenance={"package_version": __version__, "suite": raw.get("suite"), "out_dir": str(out_dir)},
+                metrics={"wall_sec": round(time.perf_counter() - t0, 3), "estimated_cost_usd": est_cost},
                 data={
-                    "dry_run": dry_run,
+                    "dry_run": False,
                     "n_specs": len(specs),
-                    "names": [s.name for s in specs],
-                    "estimated_cost_usd": est_cost,
+                    "completed": completed,
+                    "resumed": resumed,
+                    "quarantined": quarantined,
                 },
             ),
             as_json,

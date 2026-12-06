@@ -166,6 +166,7 @@
       "enum": [
         "local-map",
         "local-cpu-nuts",
+        "cpp-cpu-nuts",
         "whitened-nuts",
         "fsm-nuts",
         "chees-hmc",

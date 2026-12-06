@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
+import json
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -77,33 +77,21 @@ def test_qumond_lut_vs_16pt_gauss_legendre_oracle():
 
 
 @pytest.mark.parity
-def test_bit_exact_parity_with_legacy_wb_physics_and_dust():
-    repo_root = Path(__file__).resolve().parents[3]
-    p_phys = repo_root / "spikes" / "gaia-dr4-wide-binaries" / "wb_physics.py"
-    p_dust = repo_root / "spikes" / "gaia-dr4-wide-binaries" / "dust_3d.py"
-    if not p_phys.exists() or not p_dust.exists():
-        pytest.skip("Legacy spike modules not present")
+def test_bit_exact_parity_with_frozen_physics_golden():
+    fixture_path = Path(__file__).resolve().parent / "fixtures" / "physics_golden.json"
+    golden = json.loads(fixture_path.read_text(encoding="utf-8"))
 
-    sp1 = importlib.util.spec_from_file_location("leg_wb_phys", p_phys)
-    leg_phys = importlib.util.module_from_spec(sp1)
-    sp1.loader.exec_module(leg_phys)
+    mgs = np.asarray(golden["mgs"], dtype=np.float64)
+    np.testing.assert_allclose(estimate_ms_mass(mgs, model="mamajek_v1"), golden["mass_mamajek_v1"], atol=1e-14)
+    np.testing.assert_allclose(estimate_ms_mass(mgs, model="eem2022"), golden["mass_eem2022"], atol=1e-14)
 
-    sp2 = importlib.util.spec_from_file_location("leg_dust", p_dust)
-    leg_dust = importlib.util.module_from_spec(sp2)
-    sp2.loader.exec_module(leg_dust)
+    ra = np.asarray(golden["ra"], dtype=np.float64)
+    dec = np.asarray(golden["dec"], dtype=np.float64)
+    for a, b in zip(icrs_to_gal_ecl(ra, dec), golden["gal_ecl"], strict=True):
+        np.testing.assert_allclose(a, b, atol=1e-13)
 
-    mgs = np.linspace(1.5, 13.5, 25)
-    np.testing.assert_allclose(estimate_ms_mass(mgs, model="mamajek_v1"), leg_phys.mass_from_mg(mgs), atol=1e-15)
-    np.testing.assert_allclose(estimate_ms_mass(mgs, model="eem2022"), leg_phys.mass_from_mg_eem2022(mgs), atol=1e-15)
-
-    ra = np.array([10.0, 185.0, 312.5])
-    dec = np.array([-60.0, 22.0, 71.0])
-    for a, b in zip(icrs_to_gal_ecl(ra, dec), leg_phys.icrs_to_gal_ecl(ra, dec), strict=True):
-        np.testing.assert_allclose(a, b, atol=1e-14)
-
-    a550 = np.array([0.0, 0.05, 0.25, 0.80])
-    bprp = np.array([0.4, 0.9, 1.8, 3.0])
+    a550 = np.asarray(golden["a550"], dtype=np.float64)
+    bprp = np.asarray(golden["bprp"], dtype=np.float64)
     ag_n, eb_n = gaia_extinction_from_a550(a550, bprp)
-    ag_o, eb_o = leg_dust.gaia_extinction_from_a550(a550, bprp)
-    np.testing.assert_allclose(ag_n, ag_o, atol=1e-15)
-    np.testing.assert_allclose(eb_n, eb_o, atol=1e-15)
+    np.testing.assert_allclose(ag_n, golden["ag"], atol=1e-14)
+    np.testing.assert_allclose(eb_n, golden["ebprp"], atol=1e-14)

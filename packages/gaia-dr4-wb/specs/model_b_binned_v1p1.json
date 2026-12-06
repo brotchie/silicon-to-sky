@@ -1,0 +1,18 @@
+{
+  "name": "model_b_binned_v1p1",
+  "description": "v1.1 Model B: separation-binned gravitational velocity boost gamma_g(s) across <2, 2-5, 5-10, and >10 kAU.",
+  "model_family": "model_b_binned_gamma",
+  "mass_model": "eem2022",
+  "likelihood": "bspline6d",
+  "table_dtype": "float32",
+  "e_max": 0.999,
+  "fit_beta_e": true,
+  "symmetric_qumond_triples": true,
+  "f_dark_wd_raw": 0.12,
+  "g_ext_over_a0": 1.8,
+  "gravity_interp": "mls",
+  "vt_max": 2.5,
+  "sky_hemisphere": "all",
+  "sampler": "local-map",
+  "seed": 20261206
+}

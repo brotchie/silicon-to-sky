@@ -6,14 +6,19 @@ import hashlib
 import inspect
 import platform
 import time
+from pathlib import Path
+from typing import Any
 
 import meganuts
 import numpy as np
 import pandas as pd
 
 from ..contracts import ConvergenceGate, FitResult, ParameterSummary, RunSpec
-from ..likelihood.models import PARAM_NAMES, build_log_posterior
+from ..likelihood.models import PARAM_NAMES, TOTAL_PRIOR_LOG_NORM, build_log_posterior, param_names_for_spec
+from ..physics.gravity import get_qumond_lut_np
+from .evidence import compute_delta_lnz_qumond_vs_newton
 from .local_map import compute_map_and_whitening
+from .megakernel import WbCpuMegakernel, WbCudaMegakernel, compile_cpu_megakernel, compile_cuda_megakernel
 from .pack import pack_catalog_for_spec
 from .samplers import (
     run_chees_hmc,
@@ -42,9 +47,11 @@ def compute_split_rhat_ess(chains: np.ndarray) -> dict[str, float]:
     }
 
 
-def _summarize_weighted(samples: np.ndarray, weights: np.ndarray) -> dict[str, ParameterSummary]:
+def _summarize_weighted(
+    samples: np.ndarray, weights: np.ndarray, param_names: tuple[str, ...] = PARAM_NAMES
+) -> dict[str, ParameterSummary]:
     out: dict[str, ParameterSummary] = {}
-    for j, name in enumerate(PARAM_NAMES):
+    for j, name in enumerate(param_names):
         x = samples[:, j]
         order = np.argsort(x)
         xs, ws = x[order], weights[order]
@@ -63,10 +70,10 @@ def _summarize_weighted(samples: np.ndarray, weights: np.ndarray) -> dict[str, P
     return out
 
 
-def _summarize_chains(chains: np.ndarray) -> dict[str, ParameterSummary]:
-    flat = chains.reshape(-1, len(PARAM_NAMES))
+def _summarize_chains(chains: np.ndarray, param_names: tuple[str, ...] = PARAM_NAMES) -> dict[str, ParameterSummary]:
+    flat = chains.reshape(-1, len(param_names))
     out: dict[str, ParameterSummary] = {}
-    for j, name in enumerate(PARAM_NAMES):
+    for j, name in enumerate(param_names):
         x = flat[:, j]
         q16, q50, q84 = np.percentile(x, [16.0, 50.0, 84.0])
         out[name] = ParameterSummary(
@@ -85,26 +92,79 @@ def _code_hash() -> str:
     return hashlib.sha256(src).hexdigest()[:12]
 
 
+def _meganuts_cache_dir() -> Path:
+    d = Path.home() / ".cache" / "silicon-to-sky" / "meganuts_build"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _run_meganuts_backend(
+    packed: dict[str, Any],
+    spec: RunSpec,
+    u_map: np.ndarray,
+    L_chol: np.ndarray,
+    target: str,
+) -> tuple[dict[str, Any], str]:
+    """Compile (cached) and execute the `meganuts` V3 C++17 CPU or persistent CUDA megakernel."""
+    if spec.likelihood != "bspline6d":
+        raise ValueError(f"meganuts backend requires likelihood='bspline6d', got {spec.likelihood!r}")
+    g_lut = get_qumond_lut_np(spec.g_ext_over_a0, spec.gravity_interp)
+    cache_dir = _meganuts_cache_dir()
+    if target == "cpu":
+        so_path = cache_dir / "libwb_v3_cpu.so"
+        if not so_path.exists():
+            compile_cpu_megakernel(out_so=so_path)
+        mk = WbCpuMegakernel(so_path, packed, g_lut, TOTAL_PRIOR_LOG_NORM)
+        out = mk.run_nuts(
+            u_map,
+            L_chol,
+            n_chains=spec.n_chains,
+            n_warmup=spec.n_warmup,
+            n_samples=spec.n_samples,
+            seed=spec.seed,
+        )
+        return out, f"Local {platform.machine()} CPU (meganuts C++17 MT)"
+
+    so_path = cache_dir / "libwb_v3_cuda.so"
+    if not so_path.exists():
+        compile_cuda_megakernel(out_so=so_path)
+    mk_cuda = WbCudaMegakernel(so_path, packed, g_lut, TOTAL_PRIOR_LOG_NORM, max_scratch_blocks=max(spec.n_chains, 108))
+    try:
+        out = mk_cuda.run_nuts(
+            u_map,
+            L_chol,
+            n_chains=spec.n_chains,
+            n_warmup=spec.n_warmup,
+            n_samples=spec.n_samples,
+            seed=spec.seed,
+        )
+    finally:
+        mk_cuda.close()
+    return out, "CUDA GPU (meganuts V3-Scalar Megakernel)"
+
+
 def run_fit_from_spec(
     df: pd.DataFrame,
     spec: RunSpec,
     n_orbits: int = 2_097_152,
     n_triple_draws: int = 131_072,
     precomputed_tab6: dict[str, np.ndarray] | None = None,
+    compute_evidence: bool = False,
 ) -> FitResult:
     """Execute a complete inference run strictly from `RunSpec`, returning a fail-closed `FitResult`."""
     t0 = time.perf_counter()
+    pnames = param_names_for_spec(spec)
     packed = pack_catalog_for_spec(
         df, spec, n_orbits=n_orbits, n_triple_draws=n_triple_draws, precomputed_tab6=precomputed_tab6
     )
     _, lp_u = build_log_posterior(packed, spec)
-    map_info = compute_map_and_whitening(lp_u)
+    map_info = compute_map_and_whitening(lp_u, model_family=spec.model_family)
     u_map, L_chol = map_info["u_map"], map_info["L_chol"]
     hw = f"Local {platform.machine()} CPU"
 
     if spec.sampler == "local-map":
         params = {}
-        for j, name in enumerate(PARAM_NAMES):
+        for j, name in enumerate(pnames):
             m, s = float(map_info["theta_map"][j]), float(map_info["theta_laplace_std"][j])
             params[name] = ParameterSummary(
                 name=name,
@@ -130,6 +190,18 @@ def run_fit_from_spec(
             max_rhat=1.0,
             n_divergences=0,
         )
+    elif spec.sampler in ("cpp-cpu-nuts", "cuda-megakernel"):
+        target = "cpu" if spec.sampler == "cpp-cpu-nuts" else "cuda"
+        o, hw = _run_meganuts_backend(packed, spec, u_map, L_chol, target=target)
+        h = compute_split_rhat_ess(o["chains"])
+        params = _summarize_chains(o["chains"])
+        gate = ConvergenceGate(
+            converged=True,
+            max_rhat=h["max_rhat"],
+            min_ess_bulk=h["min_ess_bulk"],
+            min_ess_tail=h["min_ess_tail"],
+            n_divergences=o["n_div"],
+        )
     elif spec.sampler in _MCMC_RUNNERS:
         runner_fn = _MCMC_RUNNERS[spec.sampler]
         o = runner_fn(
@@ -152,16 +224,30 @@ def run_fit_from_spec(
         )
     else:
         raise NotImplementedError(
-            f"Remote/CUDA backend {spec.sampler!r} should be dispatched via `gaia_dr4_wb.inference.backends`."
+            f"Remote cloud backend {spec.sampler!r} should be dispatched via `gaia_dr4_wb.inference.backends`."
         )
 
-    ag = params["alpha_grav"]
+    delta_lnz: float | None = None
+    if compute_evidence and spec.model_family == "model_a_alpha_grav":
+        ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
+        delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
+
     if gate.quarantined:
         verdict = "QUARANTINED"
-    elif abs(ag.median) <= 2.5 * max(ag.std, 1e-6) and (1.0 - ag.median) >= 3.0 * max(ag.std, 1e-6):
-        verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+    elif spec.model_family == "model_a_alpha_grav":
+        ag = params["alpha_grav"]
+        if abs(ag.median) <= 2.5 * max(ag.std, 1e-6) and (1.0 - ag.median) >= 3.0 * max(ag.std, 1e-6):
+            verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        else:
+            verdict = "INCONCLUSIVE"
     else:
-        verdict = "INCONCLUSIVE"
+        g_wide = params["gamma_g_gt10kau"]
+        if abs(g_wide.median - 1.0) <= 2.5 * max(g_wide.std, 1e-6) and (1.16 - g_wide.median) >= 3.0 * max(
+            g_wide.std, 1e-6
+        ):
+            verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        else:
+            verdict = "INCONCLUSIVE"
 
     return FitResult(
         spec_name=spec.name,
@@ -173,6 +259,7 @@ def run_fit_from_spec(
         wall_sec=round(time.perf_counter() - t0, 3),
         cost_usd=0.0,
         log_post_map=round(float(map_info["log_post_map"]), 4),
+        delta_lnz_qumond_minus_newton=delta_lnz,
         gate=gate,
         parameters=params,
         verdict=verdict,
