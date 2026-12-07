@@ -32,10 +32,14 @@ void wb_v3_eval_batch_cpu(
     double* out_lp,
     double* out_gz
 ) {
-    const size_t trip_elems = static_cast<size_t>(n_real) * (P_AG_T * P_AE_T);
-    std::vector<PairD2> tz_host(trip_elems);
-    for (size_t k = 0; k < trip_elems; ++k) {
-        tz_host[k] = PairD2{pt_sym[k], zt_sym[k]};
+    const size_t n = static_cast<size_t>(n_real);
+    const size_t trip_cells = P_AG_T * P_AE_T;
+    std::vector<PairD2> tz_soa(n * trip_cells);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t k = 0; k < trip_cells; ++k) {
+            const size_t src = i * trip_cells + k;
+            tz_soa[k * n + i] = PairD2{pt_sym[src], zt_sym[src]};
+        }
     }
 
     GaiaWbV3Model model{};
@@ -50,10 +54,12 @@ void wb_v3_eval_batch_cpu(
     model.pb_arr = pb;
     model.cid_arr = cid;
     model.pp6_pad12_f4 = reinterpret_cast<const Vec4f*>(pp6_pad12);
+    model.pp6_tiled = nullptr;
     model.zp5_T = zp5_T;
     model.pt_sym = pt_sym;
     model.zt_sym = zt_sym;
-    model.pt_zt_interleaved = tz_host.data();
+    model.pt_zt_interleaved = nullptr;
+    model.pt_zt_soa_d2 = tz_soa.data();
     model.surv_frac = surv_frac;
     model.g_lut = g_lut;
 
@@ -89,10 +95,14 @@ void wb_v3_run_nuts_cpu(
     int32_t* out_n_div,
     int32_t* out_n_leapfrogs
 ) {
-    const size_t trip_elems = static_cast<size_t>(n_real) * (P_AG_T * P_AE_T);
-    std::vector<PairD2> tz_host(trip_elems);
-    for (size_t k = 0; k < trip_elems; ++k) {
-        tz_host[k] = PairD2{pt_sym[k], zt_sym[k]};
+    const size_t n = static_cast<size_t>(n_real);
+    const size_t trip_cells = P_AG_T * P_AE_T;
+    std::vector<PairD2> tz_soa(n * trip_cells);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t k = 0; k < trip_cells; ++k) {
+            const size_t src = i * trip_cells + k;
+            tz_soa[k * n + i] = PairD2{pt_sym[src], zt_sym[src]};
+        }
     }
 
     GaiaWbV3Model model{};
@@ -107,10 +117,12 @@ void wb_v3_run_nuts_cpu(
     model.pb_arr = pb;
     model.cid_arr = cid;
     model.pp6_pad12_f4 = reinterpret_cast<const Vec4f*>(pp6_pad12);
+    model.pp6_tiled = nullptr;
     model.zp5_T = zp5_T;
     model.pt_sym = pt_sym;
     model.zt_sym = zt_sym;
-    model.pt_zt_interleaved = tz_host.data();
+    model.pt_zt_interleaved = nullptr;
+    model.pt_zt_soa_d2 = tz_soa.data();
     model.surv_frac = surv_frac;
     model.g_lut = g_lut;
 

@@ -136,7 +136,8 @@ static __device__ __noinline__ void thread0_fsm_advance(
 
 // Pointwise batch evaluation kernel for Gate 1 bitwise/numerical parity checks (`1 block = 1 point`).
 template <typename Model>
-__global__ void eval_batch_kernel(
+__global__ __launch_bounds__(Model::BLOCK_THREADS, 1)
+void eval_batch_kernel(
     Model model,
     int n_pts,
     const double* __restrict__ z_batch,
@@ -172,7 +173,8 @@ __global__ void eval_batch_kernel(
 
 // Persistent single-launch NUTS megakernel (`1 block = 1 chain`, or persistent work-stealing pool).
 template <typename Model>
-__global__ void nuts_megakernel(
+__global__ __launch_bounds__(Model::BLOCK_THREADS, 1)
+void nuts_megakernel(
     Model model,
     int n_chains,
     int n_warmup,
@@ -187,7 +189,9 @@ __global__ void nuts_megakernel(
     double* __restrict__ out_samples,
     int32_t* __restrict__ out_n_div,
     int32_t* __restrict__ out_n_leapfrogs,
-    uint64_t* __restrict__ out_block_cycles
+    uint64_t* __restrict__ out_block_cycles,
+    double init_scale = 0.25,
+    double da_mu_mult = 10.0
 ) {
     constexpr int DIM = Model::DIM;
     __shared__ MegakernelShared<Model> sh;
@@ -207,7 +211,8 @@ __global__ void nuts_megakernel(
         if (tid == 0) {
             sh.active_chain_id = d_next_chain ? atomicAdd(d_next_chain, 1) : static_cast<int>(blockIdx.x);
             if (sh.active_chain_id < n_chains) {
-                sh.fsm.init(seed, sh.active_chain_id, eps0, n_warmup, n_samples, target_accept);
+                sh.fsm.init(seed, sh.active_chain_id, eps0, n_warmup, n_samples, target_accept, init_scale);
+                sh.fsm.chain.dual_avg.mu = log(da_mu_mult * eps0);
             }
         }
         __syncthreads();

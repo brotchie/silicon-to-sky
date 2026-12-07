@@ -97,7 +97,9 @@ inline void run_nuts_cpu(
     double* out_samples,
     int32_t* out_n_div,
     int32_t* out_n_leapfrogs,
-    int n_threads = 0
+    int n_threads = 0,
+    double init_scale = 0.25,
+    double da_mu_mult = 10.0
 ) {
     constexpr int DIM = Model::DIM;
     const int hw_threads = static_cast<int>(std::thread::hardware_concurrency());
@@ -116,7 +118,8 @@ inline void run_nuts_cpu(
             const int chain_id = next_chain.fetch_add(1);
             if (chain_id >= n_chains) break;
 
-            fsm->init(seed, chain_id, eps0, n_warmup, n_samples, target_accept);
+            fsm->init(seed, chain_id, eps0, n_warmup, n_samples, target_accept, init_scale);
+            fsm->chain.dual_avg.mu = log(da_mu_mult * eps0);
             while (!fsm->finished) {
                 double lp = 0.0;
                 double gz[DIM];

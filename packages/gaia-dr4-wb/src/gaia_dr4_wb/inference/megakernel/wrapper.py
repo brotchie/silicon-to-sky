@@ -370,6 +370,28 @@ class WbCudaMegakernel:
             u64p,
             dp,
         ]
+        if hasattr(self.lib, "wb_v3_cuda_run_nuts_ex"):
+            self.lib.wb_v3_cuda_run_nuts_ex.restype = ctypes.c_int
+            self.lib.wb_v3_cuda_run_nuts_ex.argtypes = [
+                vp,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_uint64,
+                dp,
+                dp,
+                dp,
+                ip,
+                ip,
+                u64p,
+                dp,
+            ]
         self.lib.wb_v3_cuda_ctx_destroy.restype = None
         self.lib.wb_v3_cuda_ctx_destroy.argtypes = [vp]
 
@@ -390,11 +412,14 @@ class WbCudaMegakernel:
         u_map: np.ndarray,
         L_chol: np.ndarray,
         n_chains: int = 108,
-        n_warmup: int = 40,
+        n_warmup: int = 25,
         n_samples: int = 200,
         eps0: float = 0.45,
         seed: int = 20261206,
         worksteal_blocks: int = 0,
+        target_accept: float = 0.80,
+        init_scale: float = 1.5,
+        da_mu_mult: float = 2.0,
     ) -> dict[str, Any]:
         use_ws = 1 if worksteal_blocks > 0 else 0
         grid = worksteal_blocks if use_ws else n_chains
@@ -405,23 +430,45 @@ class WbCudaMegakernel:
         kms = ctypes.c_double(0.0)
 
         t0 = time.perf_counter()
-        rc = self.lib.wb_v3_cuda_run_nuts(
-            self._ctx,
-            use_ws,
-            grid,
-            n_chains,
-            n_warmup,
-            n_samples,
-            float(eps0),
-            int(seed),
-            _ptr_f64(u_map),
-            _ptr_f64(L_chol),
-            _ptr_f64(samples),
-            _ptr_i32(n_div),
-            _ptr_i32(n_lf),
-            _ptr_u64(cycles),
-            ctypes.byref(kms),
-        )
+        if hasattr(self.lib, "wb_v3_cuda_run_nuts_ex"):
+            rc = self.lib.wb_v3_cuda_run_nuts_ex(
+                self._ctx,
+                use_ws,
+                grid,
+                n_chains,
+                n_warmup,
+                n_samples,
+                float(eps0),
+                float(target_accept),
+                float(init_scale),
+                float(da_mu_mult),
+                int(seed),
+                _ptr_f64(u_map),
+                _ptr_f64(L_chol),
+                _ptr_f64(samples),
+                _ptr_i32(n_div),
+                _ptr_i32(n_lf),
+                _ptr_u64(cycles),
+                ctypes.byref(kms),
+            )
+        else:
+            rc = self.lib.wb_v3_cuda_run_nuts(
+                self._ctx,
+                use_ws,
+                grid,
+                n_chains,
+                n_warmup,
+                n_samples,
+                float(eps0),
+                int(seed),
+                _ptr_f64(u_map),
+                _ptr_f64(L_chol),
+                _ptr_f64(samples),
+                _ptr_i32(n_div),
+                _ptr_i32(n_lf),
+                _ptr_u64(cycles),
+                ctypes.byref(kms),
+            )
         t_host = time.perf_counter() - t0
         if rc != 0:
             raise RuntimeError(f"wb_v3_cuda_run_nuts failed with code {rc}")
