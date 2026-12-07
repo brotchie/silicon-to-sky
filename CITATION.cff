@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "silicon-to-sky: Bare-metal GPU acceleration and exact Bayesian inference packages for astronomy, astrophysics, and cosmology"
+message: "If you use silicon-to-sky, meganuts, or the gaia-dr4-* packages in your research, please cite this repository."
+type: software
+authors:
+  - family-names: Brotchie
+    given-names: James
+repository-code: "https://github.com/brotchie/silicon-to-sky"
+url: "https://github.com/brotchie/silicon-to-sky"
+license: MIT
+version: 0.1.0
+keywords:
+  - cuda
+  - nuts
+  - bayesian-inference
+  - gaia-dr4
+  - wide-binaries
+  - astrometry
+  - astrophysics

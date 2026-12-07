@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [
-    { name = "silicon-to-sky Contributors" },
+    { name = "James Brotchie" },
 ]
 keywords = ["gaia", "dr4", "wide-binaries", "mond", "qumond", "gravity", "bayesian", "meganuts", "astronomy"]
 classifiers = [
@@ -42,6 +42,11 @@ gpu = ["blackjax>=1.2", "optax>=0.2.2"]
 modal = ["modal>=0.64", "blackjax>=1.2", "optax>=0.2.2"]
 cuda = []
 dev = ["pytest>=8.0", "blackjax>=1.2", "optax>=0.2.2"]
+
+[project.urls]
+Homepage = "https://github.com/brotchie/silicon-to-sky/tree/main/packages/gaia-dr4-wb"
+Repository = "https://github.com/brotchie/silicon-to-sky"
+Issues = "https://github.com/brotchie/silicon-to-sky/issues"
 
 [project.scripts]
 wb = "gaia_dr4_wb.cli.app:main"

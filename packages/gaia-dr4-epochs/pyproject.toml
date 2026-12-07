@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [
-    { name = "silicon-to-sky Contributors" },
+    { name = "James Brotchie" },
 ]
 keywords = ["gaia", "dr4", "astrometry", "radial-velocity", "agis", "fisher-matrix", "astronomy"]
 classifiers = [
@@ -32,6 +32,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/brotchie/silicon-to-sky/tree/main/packages/gaia-dr4-epochs"
+Repository = "https://github.com/brotchie/silicon-to-sky"
+Issues = "https://github.com/brotchie/silicon-to-sky/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gaia_dr4_epochs"]

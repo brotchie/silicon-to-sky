@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [
-    { name = "silicon-to-sky Contributors" },
+    { name = "James Brotchie" },
 ]
 keywords = ["nuts", "hmc", "mcmc", "cuda", "megakernel", "bayesian", "inference", "gpu"]
 classifiers = [
@@ -31,6 +31,11 @@ dependencies = [
 [project.optional-dependencies]
 jax = ["jax>=0.4.30"]
 dev = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/brotchie/silicon-to-sky/tree/main/packages/meganuts"
+Repository = "https://github.com/brotchie/silicon-to-sky"
+Issues = "https://github.com/brotchie/silicon-to-sky/issues"
 
 [project.scripts]
 meganuts = "meganuts.cli:main"

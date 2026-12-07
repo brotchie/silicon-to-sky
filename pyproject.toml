@@ -6,9 +6,14 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [
-    { name = "silicon-to-sky Contributors" },
+    { name = "James Brotchie" },
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/brotchie/silicon-to-sky"
+Repository = "https://github.com/brotchie/silicon-to-sky"
+Issues = "https://github.com/brotchie/silicon-to-sky/issues"
 
 [dependency-groups]
 dev = [
