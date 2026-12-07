@@ -13,6 +13,7 @@ from ..catalog.null_calibration import slice_catalog_for_spec
 from ..contracts import RunSpec
 from ..likelihood.exact_3d import build_4node_qr_tables
 from ..likelihood.grid_bspline import build_pure_kepler_6d_beta_tables
+from ..likelihood.grid_bspline_3d import build_mond3d_7d_tables
 from ..likelihood.polar_harmonic import build_polar_harmonic_table
 from ..likelihood.triples import (
     assign_triple_cell_np,
@@ -20,6 +21,8 @@ from ..likelihood.triples import (
     build_sens_grid_from_df,
     precompute_pair_sym_triple_table_np,
 )
+from ..physics.mond_fields import get_gravity_theory
+from ..physics.mond_pde import theory_g_ratio_curve
 
 STATIC_BUCKETS = (128, 256, 512, 1024, 2048, 4096, 8192, 16384)
 
@@ -43,6 +46,7 @@ def pack_catalog_for_spec(
     n_orbits: int = 2_097_152,
     n_triple_draws: int = 131_072,
     precomputed_tab6: dict[str, np.ndarray] | None = None,
+    precomputed_tab3d: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Slice catalog per `RunSpec`, build likelihood tables, and pad arrays to static bucket size."""
     t0 = time.perf_counter()
@@ -72,15 +76,21 @@ def pack_catalog_for_spec(
     mask_np[:n_real] = 1.0
 
     sens_grid = build_sens_grid_from_df(sub, np.ones(n_real, dtype=bool))
-    tab6 = precomputed_tab6 or build_pure_kepler_6d_beta_tables(n_orbits=n_orbits, seed=20261204, e_max=spec.e_max)
+    is_mond3d = spec.likelihood == "mond3d_bspline"
+    tab6 = (
+        None
+        if is_mond3d
+        else (precomputed_tab6 or build_pure_kepler_6d_beta_tables(n_orbits=n_orbits, seed=20261204, e_max=spec.e_max))
+    )
+    triple_interp = "simple" if spec.gravity_interp == "simple" else "mls"
     tt_sym = build_pair_triple_tables_sym_alpha_grav(
         sens_grid,
         n_draws_per_cell=n_triple_draws,
         seed=20261205,
         f_wd_inner=spec.f_dark_wd_raw,
         symmetric_qumond=spec.symmetric_qumond_triples,
-        g_ext_over_a0=spec.g_ext_over_a0,
-        interp=spec.gravity_interp,
+        g_ext_over_a0=max(spec.g_ext_over_a0, 0.5),
+        interp=triple_interp,
     )
     pt_raw, zt_raw = precompute_pair_sym_triple_table_np(vp, vt, cid, tt_sym, vt_max=spec.vt_max)
     pt_pad = np.pad(pt_raw, ((0, n_pad - n_real), (0, 0), (0, 0)), mode="edge")
@@ -100,14 +110,39 @@ def pack_catalog_for_spec(
         "pb_np": _pad1d(pb, n_pad, 0.01),
         "cid_np": _pad1d(cid, n_pad, 0).astype(np.int32),
         "mask_np": mask_np,
-        "pp6_T_np": np.ascontiguousarray(tab6["pdf_pure_6d_pad_T"].astype(td)),
-        "zp5_np": np.ascontiguousarray(tab6["z_pure_5d_pad"].astype(np.float64)),
         "pt_sym_np": np.ascontiguousarray(pt_pad, dtype=np.float64),
         "zt_sym_np": np.ascontiguousarray(zt_pad, dtype=np.float64),
         "surv_frac_np": np.ascontiguousarray(tt_sym["surv_frac"], dtype=np.float64),
         "pack_sec": round(time.perf_counter() - t0, 3),
     }
-    if spec.likelihood == "polar_harmonic":
+    if tab6 is not None:
+        out["pp6_T_np"] = np.ascontiguousarray(tab6["pdf_pure_6d_pad_T"].astype(td))
+        out["zp5_np"] = np.ascontiguousarray(tab6["z_pure_5d_pad"].astype(np.float64))
+    if spec.gravity_theory != "scalar_qumond" and not is_mond3d:
+        # Provide exact 4096-pt 3D-PDE radial boost LUT for V5.5 CUDA megakernel / scalar template overrides!
+        log_an_lut = np.linspace(-15.0, -4.0, 4096, dtype=np.float64)
+        g_spec = get_gravity_theory(spec.gravity_theory, g_ext_over_a0=spec.g_ext_over_a0, interp=spec.gravity_interp)
+        _, g_lut = theory_g_ratio_curve(g_spec, log10_an_grid=log_an_lut)
+        out["g_lut_override"] = np.ascontiguousarray(np.maximum(g_lut, 0.25), dtype=np.float64)
+    if is_mond3d:
+        theory = "qumond_mls" if spec.gravity_theory == "scalar_qumond" else spec.gravity_theory
+        tab3d = precomputed_tab3d or build_mond3d_7d_tables(
+            theory_name=theory,
+            g_ext_over_a0=spec.g_ext_over_a0,
+            n_orbits=spec.mond3d_orbits,
+            e_max=min(spec.e_max, 0.995),
+            gc_orientation=spec.gc_orientation,
+            seed=spec.seed,
+        )
+        out["p7_3d_T_np"] = np.ascontiguousarray(tab3d["pdf_3d_7d_T"], dtype=np.float32)
+        out["z6_3d_T_np"] = np.ascontiguousarray(tab3d["z_3d_6d_T"], dtype=np.float64)
+        out["mond3d_meta"] = {
+            "theory_name": tab3d["theory_name"],
+            "gc_orientation": tab3d["gc_orientation"],
+            "median_rel_dE": tab3d["median_rel_dE"],
+            "pde_residual": tab3d["pde_residual"],
+        }
+    elif spec.likelihood == "polar_harmonic":
         out["polar_tab"] = build_polar_harmonic_table(
             tab6["pdf_pure_6d_pad"], n_r=spec.polar_n_r, k_harm=spec.polar_k_harm, dtype=td
         )
@@ -115,4 +150,5 @@ def pack_catalog_for_spec(
         out["tab_4q"] = build_4node_qr_tables(
             n_orbits=n_orbits, seed=20261204, e_max=spec.e_max, n_r=spec.polar_n_r, k_harm=spec.polar_k_harm
         )
+    out["pack_sec"] = round(time.perf_counter() - t0, 3)
     return out

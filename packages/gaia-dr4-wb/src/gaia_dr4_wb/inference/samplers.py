@@ -15,7 +15,7 @@ from scipy.special import gammaln
 from scipy.stats import qmc
 from scipy.stats import t as student_t
 
-from ..likelihood.models import unconstrained_to_physical_jax, unconstrained_to_physical_model_b_jax
+from ..likelihood.models import bijector_for_model_family
 
 jax.config.update("jax_enable_x64", True)
 DIM = 8
@@ -36,9 +36,14 @@ def _make_whitened(log_post_u: Callable, u_map: np.ndarray, L_chol: np.ndarray):
     return log_post_z
 
 
-def _z_to_phys(z_arr: np.ndarray, u_map: np.ndarray, L_chol: np.ndarray) -> np.ndarray:
+def _z_to_phys(
+    z_arr: np.ndarray,
+    u_map: np.ndarray,
+    L_chol: np.ndarray,
+    model_family: str = "model_a_alpha_grav",
+) -> np.ndarray:
     dim = len(u_map)
-    u_to_phys = unconstrained_to_physical_model_b_jax if dim == 11 else unconstrained_to_physical_jax
+    u_to_phys = bijector_for_model_family("model_b_binned_gamma" if dim == 11 else model_family)
     u_arr = z_arr @ L_chol.T + u_map
     flat = u_arr.reshape(-1, dim)
     th, _ = jax.vmap(u_to_phys)(jnp.asarray(flat, dtype=jnp.float64))
@@ -54,10 +59,11 @@ def run_sobol_psis_is(
     scale_inflate: float = 1.05,
     chunk_size: int = 64,
     seed: int = 20261206,
+    model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Track B7 Horse-Race Winner: forward-only Scrambled Sobol Student-t_6 IS + PSIS `k_hat` gate (9.8s A100, 5-GATE PASS!)."""
     dim = len(u_map)
-    u_to_phys = unconstrained_to_physical_model_b_jax if dim == 11 else unconstrained_to_physical_jax
+    u_to_phys = bijector_for_model_family("model_b_binned_gamma" if dim == 11 else model_family)
     L_prop = L_chol * scale_inflate
     log_det_L = float(np.sum(np.log(np.diag(L_prop))))
     m_pow = int(round(math.log2(n_draws)))
@@ -105,13 +111,20 @@ def run_whitened_numpyro_nuts(
     n_warmup: int = 100,
     n_samples: int = 1000,
     seed: int = 20261206,
+    model_family: str = "model_a_alpha_grav",
+    target_accept_prob: float = 0.90,
 ) -> dict[str, Any]:
-    """Track B1: MAP+Hessian whitened NumPyro NUTS with identity mass matrix."""
+    """Track B1: MAP+Hessian whitened NumPyro NUTS (with optional diagonal adaptation for skewed posteriors)."""
     from numpyro.infer import MCMC, NUTS
 
     log_post_z = _make_whitened(log_post_u, u_map, L_chol)
+    # Skewed plateau models (e.g., mond3d_free_a0) benefit from light diagonal mass adaptation on top of L_chol.
+    adapt_mm = model_family == "mond3d_free_a0"
     kernel = NUTS(
-        potential_fn=lambda z: -log_post_z(z), adapt_mass_matrix=False, target_accept_prob=0.85, max_tree_depth=8
+        potential_fn=lambda z: -log_post_z(z),
+        adapt_mass_matrix=adapt_mm,
+        target_accept_prob=target_accept_prob,
+        max_tree_depth=8,
     )
     mcmc = MCMC(
         kernel,
@@ -130,7 +143,14 @@ def run_whitened_numpyro_nuts(
     zs.block_until_ready()
     wall = time.perf_counter() - t0
     n_div = int(np.sum(np.asarray(mcmc.get_extra_fields()["diverging"])))
-    return {"chains": _z_to_phys(np.asarray(zs, dtype=np.float64), u_map, L_chol), "n_div": n_div, "wall_sec": wall}
+    zs_np = np.asarray(zs, dtype=np.float64)
+    u_chains = zs_np @ L_chol.T + u_map
+    return {
+        "chains": _z_to_phys(zs_np, u_map, L_chol, model_family=model_family),
+        "u_chains": u_chains,
+        "n_div": n_div,
+        "wall_sec": wall,
+    }
 
 
 def run_chees_hmc(
@@ -141,6 +161,7 @@ def run_chees_hmc(
     n_warmup: int = 80,
     n_samples: int = 350,
     seed: int = 20261206,
+    model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Track B4: MAP+Hessian whitened BlackJAX ChEES-HMC (472 ESS/s on A100)."""
     import blackjax
@@ -162,14 +183,14 @@ def run_chees_hmc(
         return jnp.transpose(pos, (1, 0, 2)), jnp.sum(divs)
 
     rng = np.random.default_rng(seed)
-    p0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, DIM)), dtype=jnp.float64)
+    p0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, len(u_map))), dtype=jnp.float64)
     compiled = jax.jit(_run).lower(jax.random.PRNGKey(seed), p0).compile()
     t0 = time.perf_counter()
     pos, ndiv = compiled(jax.random.PRNGKey(seed), p0)
     pos.block_until_ready()
     wall = time.perf_counter() - t0
     return {
-        "chains": _z_to_phys(np.asarray(pos, dtype=np.float64), u_map, L_chol),
+        "chains": _z_to_phys(np.asarray(pos, dtype=np.float64), u_map, L_chol, model_family=model_family),
         "n_div": int(ndiv),
         "wall_sec": wall,
     }
@@ -186,6 +207,7 @@ def run_jittered_mhmc(
     l_max: int = 11,
     eps0: float = 0.45,
     seed: int = 20261206,
+    model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Track B5: Static-shape whitened bidirectional Jittered Multinomial HMC."""
     log_post_z = _make_whitened(log_post_u, u_map, L_chol)
@@ -299,7 +321,11 @@ def run_jittered_mhmc(
     zs, ndiv = compiled(z0, jax.random.PRNGKey(seed))
     zs.block_until_ready()
     wall = time.perf_counter() - t0
-    return {"chains": _z_to_phys(np.asarray(zs, dtype=np.float64), u_map, L_chol), "n_div": int(ndiv), "wall_sec": wall}
+    return {
+        "chains": _z_to_phys(np.asarray(zs, dtype=np.float64), u_map, L_chol, model_family=model_family),
+        "n_div": int(ndiv),
+        "wall_sec": wall,
+    }
 
 
 def run_fsm_nuts(
@@ -310,8 +336,16 @@ def run_fsm_nuts(
     n_warmup: int = 50,
     n_samples: int = 550,
     seed: int = 20261206,
+    model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Track B2 alias dispatching to whitened NumPyro NUTS or local C++17 MT NUTS for minimal dependency surface."""
     return run_whitened_numpyro_nuts(
-        log_post_u, u_map, L_chol, n_chains=n_chains, n_warmup=n_warmup, n_samples=n_samples, seed=seed
+        log_post_u,
+        u_map,
+        L_chol,
+        n_chains=n_chains,
+        n_warmup=n_warmup,
+        n_samples=n_samples,
+        seed=seed,
+        model_family=model_family,
     )

@@ -20,7 +20,7 @@ from gaia_dr4_io.protocol import (
 from pydantic import BaseModel, Field, model_validator
 
 MassModelName = Literal["mamajek_v1", "eem2022", "hwang24_eval", "hwang24_mc"]
-LikelihoodKind = Literal["bspline6d", "polar_harmonic", "exact3d_qr"]
+LikelihoodKind = Literal["bspline6d", "polar_harmonic", "exact3d_qr", "mond3d_bspline"]
 SamplerBackend = Literal[
     "local-map",
     "local-cpu-nuts",
@@ -34,9 +34,24 @@ SamplerBackend = Literal[
     "modal-gpu",
     "cuda-megakernel",
 ]
-GravityInterp = Literal["mls", "simple"]
+GravityInterp = Literal["mls", "simple", "standard"]
+GravityTheoryName = Literal[
+    "scalar_qumond",
+    "newton",
+    "newton_tides",
+    "qumond_mls",
+    "qumond_simple",
+    "qumond_standard",
+    "aqual_mls",
+    "aqual_simple",
+    "aqual_standard",
+    "isolated_mond",
+    "mi_mond",
+    "yukawa_screened",
+]
+GCOrientation = Literal["all", "parallel", "perpendicular"]
 AnisoMode = Literal["iso", "gh3_excess", "gh3x3"]
-ModelFamily = Literal["model_a_alpha_grav", "model_b_binned_gamma"]
+ModelFamily = Literal["model_a_alpha_grav", "model_b_binned_gamma", "mond3d_fixed_theory", "mond3d_free_a0"]
 
 
 class RunSpec(BaseModel):
@@ -59,8 +74,15 @@ class RunSpec(BaseModel):
     fit_beta_e: bool = Field(True, description="Fit free high-e Beta exponent beta_e (False fixes beta_e=0)")
     symmetric_qumond_triples: bool = Field(True, description="Use 7-knot alpha_grav-scaled surviving triples")
     f_dark_wd_raw: float = Field(0.12, ge=0.0, le=0.50, description="Raw dark inner white-dwarf branch fraction")
-    g_ext_over_a0: float = Field(1.8, ge=0.5, le=4.0, description="Galactic external field g_ext / a_0")
-    gravity_interp: GravityInterp = Field("mls", description="QUMOND interpolation function")
+    g_ext_over_a0: float = Field(1.8, ge=0.0, le=4.0, description="Galactic external field g_ext / a_0")
+    gravity_interp: GravityInterp = Field("mls", description="MOND interpolation function")
+    gravity_theory: GravityTheoryName = Field(
+        "scalar_qumond", description="Gravity theory for 3D MOND simulator or PDE-LUT override"
+    )
+    gc_orientation: GCOrientation = Field(
+        "all", description="Galactic-Center sky alignment slice ('all', 'parallel', 'perpendicular')"
+    )
+    mond3d_orbits: int = Field(8192, ge=256, le=65536, description="3D simulated orbits per a/r_M shell")
     vt_max: float = Field(2.5, ge=1.0, le=5.0, description="2D disk truncation radius in v_tilde")
     sky_hemisphere: Literal["all", "north", "south"] = Field("all")
     drop_sky_patch: int | None = Field(None, ge=0, le=11, description="Optional 12-patch leave-one-out jackknife index")
@@ -134,6 +156,7 @@ class FitResult(BaseModel):
     wall_sec: float
     cost_usd: float = 0.0
     log_post_map: float | None = None
+    lnz_marginal: float | None = None
     delta_lnz_qumond_minus_newton: float | None = None
     gate: ConvergenceGate
     parameters: dict[str, ParameterSummary] = Field(default_factory=dict)

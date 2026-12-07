@@ -66,6 +66,8 @@ def _expand_suite_specs(
             item["n_chains"] = n_chains
             item["n_warmup"] = n_warmup
             item["n_samples"] = n_samples
+        elif item.get("likelihood") == "mond3d_bspline":
+            item["sampler"] = item.get("sampler", "psis-is")
         else:
             item["sampler"] = "whitened-nuts"
             item["n_chains"] = 4
@@ -92,8 +94,13 @@ def _expand_suite_specs(
         for p in jk["patches"]:
             _add({**base, "name": f"jackknife_patch_{int(p):02d}", "drop_sky_patch": int(p)})
 
+    if suite == "mond3d":
+        m3 = json.loads((SPECS_DIR / "mond_theories_v1p3.json").read_text(encoding="utf-8"))
+        for s in m3["specs"]:
+            _add(s)
+
     if not specs:
-        raise ValueError(f"Unknown --suite {suite!r}; expected primary, model_b, ablations, jackknife, or all")
+        raise ValueError(f"Unknown --suite {suite!r}; expected primary, model_b, ablations, jackknife, mond3d, or all")
     return specs
 
 
@@ -268,29 +275,60 @@ def _run_suite_impl(
 
     df = load_catalog(cat_path)
     tab6_cache: dict[float, dict[str, Any]] = {}
+    tab3d_cache: dict[tuple[str, float, str, int], dict[str, Any]] = {}
     results: dict[str, str] = {}
+
+    from gaia_dr4_wb.likelihood.grid_bspline_3d import build_mond3d_7d_tables
 
     for raw in spec_dicts:
         spec = RunSpec.model_validate(raw)
-        if spec.e_max not in tab6_cache:
-            t_tab = time.perf_counter()
-            tab6_cache[spec.e_max] = build_pure_kepler_6d_gpu_jax(n_orbits=2_097_152, seed=20261204, e_max=spec.e_max)
-            print(
-                f"[modal] built 6D B-spline table (e_max={spec.e_max}) in {time.perf_counter() - t_tab:.1f}s",
-                flush=True,
-            )
-        do_ev = compute_evidence and spec.model_family == "model_a_alpha_grav"
+        tab6_use = None
+        tab3d_use = None
+        if spec.likelihood == "mond3d_bspline":
+            theory = "qumond_mls" if spec.gravity_theory == "scalar_qumond" else spec.gravity_theory
+            key3 = (theory, round(spec.g_ext_over_a0, 4), spec.gc_orientation, spec.mond3d_orbits)
+            if key3 not in tab3d_cache:
+                t_tab = time.perf_counter()
+                tab3d_cache[key3] = build_mond3d_7d_tables(
+                    theory_name=theory,
+                    g_ext_over_a0=spec.g_ext_over_a0,
+                    n_orbits=spec.mond3d_orbits,
+                    e_max=min(spec.e_max, 0.995),
+                    gc_orientation=spec.gc_orientation,
+                    seed=spec.seed,
+                )
+                print(
+                    f"[modal] built 3D MOND 7D table ({theory}, g_e={spec.g_ext_over_a0}, {spec.mond3d_orbits} orb) "
+                    f"in {time.perf_counter() - t_tab:.1f}s (sim={tab3d_cache[key3]['sim_sec']:.1f}s)",
+                    flush=True,
+                )
+            tab3d_use = tab3d_cache[key3]
+        else:
+            if spec.e_max not in tab6_cache:
+                t_tab = time.perf_counter()
+                tab6_cache[spec.e_max] = build_pure_kepler_6d_gpu_jax(
+                    n_orbits=2_097_152, seed=20261204, e_max=spec.e_max
+                )
+                print(
+                    f"[modal] built 6D B-spline table (e_max={spec.e_max}) in {time.perf_counter() - t_tab:.1f}s",
+                    flush=True,
+                )
+            tab6_use = tab6_cache[spec.e_max]
+
+        do_ev = compute_evidence and spec.model_family in ("model_a_alpha_grav", "mond3d_fixed_theory")
         res = run_fit_from_spec(
             df,
             spec,
-            precomputed_tab6=tab6_cache[spec.e_max],
+            precomputed_tab6=tab6_use,
+            precomputed_tab3d=tab3d_use,
             compute_evidence=do_ev,
         )
         fname = f"{spec.name}_{spec.spec_hash()}.json"
         results[fname] = res.model_dump_json(indent=2) + "\n"
+        lnz_str = f" lnZ={res.lnz_marginal:.2f}" if res.lnz_marginal is not None else ""
         print(
             f"[modal] {spec.name:28s} sampler={spec.sampler:16s} "
-            f"wall={res.wall_sec:6.2f}s converged={res.gate.converged} verdict={res.verdict}",
+            f"wall={res.wall_sec:6.2f}s{lnz_str} converged={res.gate.converged} verdict={res.verdict}",
             flush=True,
         )
 

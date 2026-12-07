@@ -107,3 +107,43 @@ def compute_delta_lnz_qumond_vs_newton(
         "qumond_h1": h1,
         "reliable": bool(h0["psis_khat"] < 0.50 and h1["psis_khat"] < 0.50),
     }
+
+
+def compute_marginal_lnz(
+    log_post_u,
+    u_map: np.ndarray,
+    L_chol: np.ndarray,
+    n_draws: int = 2048,
+    df: float = 4.0,
+    scale_inflate: float = 1.40,
+    seed: int = 20261207,
+) -> dict[str, float]:
+    """Compute exact marginal log-evidence `ln Z` for any whitened unconstrained `log_post_u(u)` via Sobol Student-t_6 IS."""
+    dim = int(len(u_map))
+    L_prop = np.asarray(L_chol, dtype=np.float64) * scale_inflate
+    log_det_L = float(np.sum(np.log(np.diag(L_prop))))
+    m_pow = max(8, int(round(math.log2(n_draws))))
+    n_use = 1 << m_pow
+    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, seed=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
+    z_raw = student_t.ppf(u_qmc, df=df)
+    u_draws = z_raw @ L_prop.T + np.asarray(u_map, dtype=np.float64)
+
+    log_q_const = gammaln(0.5 * (df + dim)) - gammaln(0.5 * df) - 0.5 * dim * math.log(df * math.pi) - log_det_L
+    log_q = log_q_const - 0.5 * (df + dim) * np.log1p(np.sum(z_raw * z_raw, axis=-1) / df)
+
+    lp_batch = jax.jit(jax.vmap(log_post_u))
+    chunk = 8
+    lp_vals = np.concatenate(
+        [np.asarray(lp_batch(jnp.asarray(u_draws[i : i + chunk], dtype=jnp.float64))) for i in range(0, n_use, chunk)]
+    )
+    log_w = lp_vals - log_q
+    lnz_is = float(logsumexp(log_w) - math.log(n_use))
+    khat = meganuts.psis_khat(log_w)
+    lp_map = float(log_post_u(jnp.asarray(u_map, dtype=jnp.float64)))
+    lnz_laplace = lp_map + 0.5 * dim * math.log(2.0 * math.pi) + float(np.sum(np.log(np.diag(L_chol))))
+    return {
+        "lnz_is": round(lnz_is, 4),
+        "lnz_laplace": round(lnz_laplace, 4),
+        "psis_khat": round(float(khat), 4),
+        "n_draws": n_use,
+    }

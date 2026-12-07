@@ -19,6 +19,14 @@ from .grid_bspline import (
     eval_pure_bspline_6d_inner_T_vjp,
     eval_z_pure_bspline_5d,
 )
+from .grid_bspline_3d import (
+    A_RM_SHELLS_3D,
+    LOG10_AN_OVER_A0_KNOTS,
+    build_mond3d_7d_tables,
+    compute_pair_gc_alignment_np,
+    eval_mond3d_bspline_7d,
+    eval_z_mond3d_bspline_6d,
+)
 from .kepler_qmc import build_kepler_crn_library, solve_kepler_np
 from .models import (
     PARAM_NAMES,
@@ -28,6 +36,7 @@ from .models import (
     physical_to_unconstrained_np,
     unconstrained_to_physical_jax,
 )
+from .orbit_sim_jax import simulate_3d_orbit_library
 from .polar_harmonic import build_polar_harmonic_table, eval_polar_harmonic_pure
 from .triples import (
     AE_KNOTS_TRIP,
@@ -45,6 +54,13 @@ from .triples import (
 
 __all__ = [
     "AE_KNOTS_PURE",
+    "A_RM_SHELLS_3D",
+    "LOG10_AN_OVER_A0_KNOTS",
+    "build_mond3d_7d_tables",
+    "compute_pair_gc_alignment_np",
+    "eval_mond3d_bspline_7d",
+    "eval_z_mond3d_bspline_6d",
+    "simulate_3d_orbit_library",
     "AE_KNOTS_TRIP",
     "AG_KNOTS_TRIP",
     "BA_KNOTS_PURE",

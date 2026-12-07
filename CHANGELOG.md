@@ -2,6 +2,21 @@
 
 All notable changes to `silicon-to-sky` and its workspace packages are documented here.
 
+## [0.3.0] — `gaia-dr4-wb 1.3.0` (2026-12-07)
+
+### Highlights — Full 3D Non-Keplerian MOND / AQUAL / Modified-Inertia Simulator (Resolves `SCOPE-001`)
+- **11-Theory 3D Gravity Registry (`physics/mond_fields.py`):** Pluggable `GravityTheorySpec` covering `newton`, `newton_tides` (Solar-neighborhood Galactic tidal tensor), `qumond_{mls,simple,standard}`, nonlinear `aqual_{mls,simple,standard}`, conservative `mi_mond`, `isolated_mond`, and `yukawa_screened`, with FP64 exact `nu`/`mu` inversion (`max |mu * nu - 1| = 4.44e-16`) and Milgrom (2010) / Banik & Zhao (2018) analytic deep-EFE oracles.
+- **Spectral Axisymmetric QUMOND & Nonlinear AQUAL PDE Solver (`physics/mond_pde.py`):** Single-pass Legendre-radial Green's function for QUMOND (`12.8 ms` CPU) + Anderson-accelerated (`m = 5`) Helmholtz fixed-point solver for nonlinear AQUAL (`125 ms` CPU, `< 1.5e-9` residual), stored in ONE compact `110 KB` $C^2$ cubic B-spline potential $\psi(\ln r, \mu)$ achieving machine-precision energy conservation (`|a + \nabla\Phi|/|a| < 8.5e-15`).
+- **Batched 4th-Order Log-Hamiltonian Sundman–Yoshida 3D Orbit Integrator (`likelihood/orbit_sim_jax.py`):** Fixed-length warp-coherent `jax.lax.scan` integrating eccentricities up to `e = 0.995` with exact turning-point initialization, 7D Sobol QMC randomized burn-in phase, and fused sky-plane + Galactic-Center alignment (`|cos psi_GC|`) projection (`< 0.1%` Kepler `<v_tilde>` oracle match; `median rel_dE ~ 1.2e-6` on QUMOND/AQUAL).
+- **Profiled 7D Non-Scale-Invariant $C^2$ Cubic B-Spline Likelihood (`likelihood/grid_bspline_3d.py`):**
+  - Optimized from naive prototype (`4.70 GB` RAM, `21.8s` build, `140.3 ms/eval` CPU) → **`449.5 MB` zero-bloat `(be, ba)`-innermost table (`10.5×` smaller)**, **single-JIT shell builder (`18.6×` faster hist/convolve)**, **exact `C^2` smooth `tanh` boundary clamping** (eliminating `C^0` clamp kinks), and **custom FP64 GEMM VJP (`16.55 ms/eval` CPU = `8.5×` faster; `7–11s` full 8,192-orbit AQUAL build on A100)**.
+- **Declarative 12-Spec Multi-Theory Suite (`specs/mond_theories_v1p3.json` & `--suite mond3d`):**
+  - Certified `12/12` CONVERGED (`0` quarantined, `0` divergences, `max R̂ <= 1.0055`) on real Gaia DR4 (`N = 4,518`, `~$0.60` total on Modal A100):
+    - `mond3d_newton_tides`: `Δln Z = +2.14` vs. 3D Newton (`dm = +0.0002`).
+    - All 3D MOND/AQUAL/MI/isolated theories decisively disfavored: `aqual_mls` (`g_e=2.2`: `-13.99`; `g_e=1.8`: `-21.22`), `aqual_simple` (`-19.70`), `qumond_mls` (`-21.98`), `qumond_simple` (`-23.47`), `mi_mond` (`-34.34`), `isolated_mond` (`-316.94`).
+    - Continuous 3D AQUAL `a_0` fit (`mond3d_aqual_free_a0`): `log10(a_0 / a_0_fid) = -2.074 ± 0.372` (`R̂ = 1.0020`, `ESS = 1,600`, `0` div).
+    - Galactic-Center sky-orientation splits (`meganuts` V5.5 CUDA megakernel): parallel `α_grav = +0.261 ± 0.153` (`N = 2,272`) vs. perpendicular `α_grav = -0.096 ± 0.146` (`N = 2,246`), consistent with zero quadrupole (`1.69σ`).
+
 ## [0.2.0] — `meganuts 0.2.0` / `gaia-dr4-wb 1.2.0` (2026-12-07)
 
 ### Highlights — V5.5 Exact-Math Silicon Megakernel (`418×–443×` vs. Un-Whitened NumPyro)

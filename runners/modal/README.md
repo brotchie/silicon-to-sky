@@ -36,13 +36,28 @@ modal run runners/modal/run_dr4_wb.py \
   --max-budget-usd 1.00 \
   --out-dir ./outputs/dr4_wb
 
-# 4. Run full NVIDIA Nsight Compute (ncu) hardware PMU + SASS audit on Modal A100 (~$0.03)
+# 4. Full 3D non-Keplerian MOND/AQUAL/MI/tidal multi-theory suite (12 fits, ~$0.55 on A100)
+modal run runners/modal/run_dr4_wb.py \
+  --suite mond3d \
+  --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb \
+  --evidence \
+  --max-budget-usd 1.00 \
+  --out-dir ./outputs/mond3d
+
+# 5. Targeted rerun of specific specs inside any suite (e.g., --only mond3d_aqual_mls,mond3d_aqual_free_a0)
+modal run runners/modal/run_dr4_wb.py \
+  --suite mond3d \
+  --only mond3d_aqual_mls,mond3d_aqual_free_a0 \
+  --evidence \
+  --out-dir ./outputs/mond3d
+
+# 6. Run full NVIDIA Nsight Compute (ncu) hardware PMU + SASS audit on Modal A100 (~$0.03)
 modal run runners/modal/run_dr4_wb.py \
   --profile-ncu \
   --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb \
   --out-dir ./outputs/dr4_wb
 
-# 5. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
+# 7. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
 uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
 ```
 
@@ -50,7 +65,8 @@ uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
 
 | Flag | Default | Description |
 |---|---|---|
-| `--suite` | `primary` | `primary`, `model_b`, `ablations`, `jackknife`, or `all` |
+| `--suite` | `primary` | `primary`, `model_b`, `ablations`, `jackknife`, `mond3d`, or `all` |
+| `--only` | `""` | Comma-separated subset of spec names within `--suite` to execute |
 | `--bundle-dir` | `$GAIA_DR4_BUNDLE_DIR` | Local directory containing `dr4_wb_primary_catalog.parquet` |
 | `--gpu` | `A100-80GB` | Modal GPU tier (`A100-80GB` or `L4`) |
 | `--n-chains` | `108` | Parallel chains for `cuda-megakernel` (`108 × 200 = 21.6k` draws) |

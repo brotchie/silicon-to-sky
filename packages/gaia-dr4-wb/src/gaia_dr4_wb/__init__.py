@@ -16,7 +16,7 @@ from .inference.nuts_runner import run_fit_from_spec
 from .inference.pack import pack_catalog_for_spec
 from .likelihood.models import PARAM_NAMES, build_log_posterior
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "__version__",

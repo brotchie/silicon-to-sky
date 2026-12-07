@@ -10,15 +10,16 @@
 
 Testing Newtonian gravity vs. Milgromian QUMOND + External Field Effect (EFE) at `1–30 kAU` separations in Gaia DR4 requires modeling *every* systematic on equal footing: 3D interstellar extinction, stellar mass–luminosity systematics, perspective effects, anisotropic sky-plane measurement covariance, unresolved inner hierarchical triples (including dark white-dwarf companions), chance alignments, and truncated disk selection normalization.
 
-`gaia-dr4-wb` packages the complete v1.1 wide-binary inference pipeline as a modular, strictly schema-validated Python package and CLI:
+`gaia-dr4-wb` packages the complete wide-binary inference pipeline as a modular, strictly schema-validated Python package and CLI:
 
-- **Declarative `RunSpec` Architecture:** Every fit, mass-model swap, eccentricity prior test, hemisphere split, or 12-patch sky jackknife is a JSON `RunSpec` (`specs/primary_v1p1.json`, `specs/ablations_v1p1.json`) — zero code edits to run ablations.
-- **Physics & Catalog Hygiene (`gaia_dr4_wb.physics`):**
+- **Declarative `RunSpec` Architecture:** Every fit, gravity theory swap, mass-model swap, eccentricity prior test, Galactic-Center orientation split, hemisphere split, or 12-patch sky jackknife is a JSON `RunSpec` (`specs/primary_v1p1.json`, `specs/ablations_v1p1.json`, `specs/mond_theories_v1p3.json`) — zero code edits to run ablations.
+- **Physics, 3D MOND PDEs & Catalog Hygiene (`gaia_dr4_wb.physics`):**
   - Mandatory **Lallement et al. (2022) / Vergely et al. (2022) 3D dust** trilinear $(l, b, d)$ interpolation + Babusiaux+18 Gaia passband extinction (never GSP-Phot `ag_gspphot`).
-  - Pluggable main-sequence mass registry: `eem2022` (v1.1 default), `mamajek_v1`, `hwang24_eval`, `hwang24_mc`.
-  - Exact QUMOND + Galactic EFE (`g_ext / a_0`) effective boost LUT (`mls` and `simple` interpolations).
+  - Pluggable main-sequence mass registry: `eem2022` (default), `mamajek_v1`, `hwang24_eval`, `hwang24_mc`.
+  - **11-theory 3D gravity registry (`physics/mond_fields.py`) + spectral axisymmetric QUMOND & nonlinear AQUAL PDE solver (`physics/mond_pde.py`):** `newton`, `newton_tides`, `qumond_{mls,simple,standard}`, `aqual_{mls,simple,standard}`, `mi_mond`, `isolated_mond`, and `yukawa_screened`, stored as a single `110 KB` $C^2$ interpolating B-spline potential $\psi(\ln r, \mu)$ with `|a + \nabla\Phi|/|a| < 10^{-14}` conservative precision.
 - **Exact Truncated-Disk Likelihoods (`gaia_dr4_wb.likelihood`):**
-  - Precomputed **6D $C^2$ natural cubic B-spline** (`[17, 9, 104, 104, 11, 9]`) with custom analytic JAX VJP + exact disk integral normalization `Z_wb = (1 - f_tr) * Z_pure + f_tr * Z_trip` over `v_tilde < vt_max`.
+  - **6D $C^2$ cubic B-spline** (`bspline6d`, `[17, 9, 104, 104, 11, 9]`) with custom analytic JAX VJP + exact disk integral normalization `Z_wb = (1 - f_tr) * Z_pure + f_tr * Z_trip` over `v_tilde < vt_max` (accelerated by `meganuts` V5.5 CUDA/C++17 megakernel).
+  - **Full 3D non-Keplerian 7D $C^2$ cubic B-spline (`mond3d_bspline`, `grid_bspline_3d.py`):** batched 4th-order log-Hamiltonian Sundman–Yoshida 3D orbit integrator (`orbit_sim_jax.py`, `e` up to `0.995`), zero-bloat `(be, ba)`-innermost `449.5 MB` table with exact `C^2` smooth boundary clamping and custom FP64 GEMM VJP (`16.5 ms/eval` CPU; `~7–11s` full 8,192-orbit AQUAL table build on A100), supporting both 7D fixed-theory Bayes factors (`mond3d_fixed_theory`), continuous 8D `log10(a_0 / a_0_fid)` inference (`mond3d_free_a0`), and Galactic-Center quadrupole orientation splits (`gc_orientation: parallel | perpendicular`).
   - Independent **Polar-Harmonic** (`cos 2kφ`) and **Exact 3D Gauss–Hermite Quadrature** (`exact3d_qr`) verification kernels.
 - **Right-Sized Sampler Ladder + `meganuts` Megakernel (`gaia_dr4_wb.inference`):**
   - From `< 3s` `$0` local MAP+Laplace (`local-map`) and forward-only Sobol Student-$t_6$ PSIS-IS (`psis-is`) to whitened JAX HMC/NUTS and the [`meganuts`](../meganuts/) V5.5 persistent CUDA & C++17 megakernel (**`2.01s` / `10,735–11,359 ESS/s` = `418×–443×` vs. un-whitened NumPyro, `108×–115×` vs. whitened NumPyro on A100 via tile-major 2-tile pipelined IEEE FP64 Tensor Cores**).

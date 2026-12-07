@@ -1,12 +1,12 @@
 {
-  "version": "1.1.0",
+  "version": "1.3.0",
   "quarantined_items": [
     {
       "id": "QUARANTINE-001",
       "title": "Dark-tertiary inner compact-object candidate CSVs",
       "status": "quarantined",
       "location": "spikes/gaia-dr4-wide-binaries/outputs/_quarantined/",
-      "reason": "Requires joint orbital + AMRF + multi-wavelength vetting before any scientific release claim; excluded from v1.0 and v1.1 wide-binary gravity catalog."
+      "reason": "Requires joint orbital + AMRF + multi-wavelength vetting before any scientific release claim; excluded from wide-binary gravity catalog releases."
     },
     {
       "id": "QUARANTINE-002",
@@ -19,8 +19,9 @@
   "documented_scope_notes": [
     {
       "id": "SCOPE-001",
-      "title": "Scalar QUMOND+EFE template vs full 3D non-Keplerian orbit integration",
-      "notes": "v1.1 tests the angle-averaged QUMOND+EFE scalar boost template at 0.65*a_N(s) (validated against 4-node 3D q_r + anisotropic GH to Delta alpha_grav = -0.00051 = 0.006 sigma). Full 3D non-Keplerian QUMOND trajectory integration is deferred to v1.2."
+      "title": "Scalar QUMOND+EFE template vs full 3D non-Keplerian orbit integration (RESOLVED in v1.3.0)",
+      "status": "resolved",
+      "notes": "Resolved in gaia-dr4-wb v1.3.0 via exact spectral axisymmetric QUMOND & nonlinear AQUAL PDE solvers (physics/mond_pde.py), batched 4th-order Sundman-Yoshida 3D non-Keplerian orbit integration (likelihood/orbit_sim_jax.py), and non-scale-invariant 7D C^2 cubic B-spline likelihoods (likelihood/grid_bspline_3d.py). On Gaia DR4 (N=4,518), all 12/12 fits in specs/mond_theories_v1p3.json pass fail-closed convergence (0 divergences, max Rhat <= 1.0055): every 3D MOND/AQUAL/MI/isolated theory is decisively disfavored (Delta ln Z = -13.99 to -316.94 vs 3D Newton), continuous AQUAL gives log10(a_0/a_0_fid) = -2.074 +- 0.372, and Galactic-Center parallel vs perpendicular splits are both Newtonian-consistent (+0.261 +- 0.153 vs -0.096 +- 0.146)."
     },
     {
       "id": "SCOPE-002",

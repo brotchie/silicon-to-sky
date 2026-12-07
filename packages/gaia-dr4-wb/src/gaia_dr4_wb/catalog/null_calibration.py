@@ -34,12 +34,25 @@ def apply_strict_clean_cuts(df: pd.DataFrame, vt_max: float = 2.5) -> pd.DataFra
 
 
 def slice_catalog_for_spec(df: pd.DataFrame, spec: RunSpec) -> pd.DataFrame:
-    """Apply `RunSpec` hemisphere, jackknife patch, and `vt_max` cuts deterministically."""
+    """Apply `RunSpec` hemisphere, Galactic-Center orientation, jackknife patch, and `vt_max` cuts."""
     sub = apply_strict_clean_cuts(df, vt_max=spec.vt_max)
     if spec.sky_hemisphere == "north" and "b_gal_1" in sub.columns:
         sub = sub.loc[sub["b_gal_1"] > 0.0]
     elif spec.sky_hemisphere == "south" and "b_gal_1" in sub.columns:
         sub = sub.loc[sub["b_gal_1"] < 0.0]
+    if spec.gc_orientation != "all" and {"ra_1", "dec_1", "ra_2", "dec_2"}.issubset(sub.columns):
+        from ..likelihood.grid_bspline_3d import compute_pair_gc_alignment_np
+
+        cgc = compute_pair_gc_alignment_np(
+            sub["ra_1"].to_numpy(np.float64),
+            sub["dec_1"].to_numpy(np.float64),
+            sub["ra_2"].to_numpy(np.float64),
+            sub["dec_2"].to_numpy(np.float64),
+        )
+        if spec.gc_orientation == "parallel":
+            sub = sub.loc[cgc > 0.70710678]
+        elif spec.gc_orientation == "perpendicular":
+            sub = sub.loc[cgc <= 0.70710678]
     if spec.drop_sky_patch is not None and "sky_patch" in sub.columns:
         sub = sub.loc[sub["sky_patch"] != spec.drop_sky_patch]
     return sub.reset_index(drop=True)

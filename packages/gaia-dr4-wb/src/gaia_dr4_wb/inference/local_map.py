@@ -13,9 +13,13 @@ from scipy.optimize import minimize
 
 from ..likelihood.models import (
     physical_to_unconstrained_model_b_np,
+    physical_to_unconstrained_mond3d_fixed_np,
+    physical_to_unconstrained_mond3d_free_a0_np,
     physical_to_unconstrained_np,
     unconstrained_to_physical_jax,
     unconstrained_to_physical_model_b_jax,
+    unconstrained_to_physical_mond3d_fixed_jax,
+    unconstrained_to_physical_mond3d_free_a0_jax,
 )
 
 jax.config.update("jax_enable_x64", True)
@@ -27,13 +31,25 @@ def compute_map_and_whitening(
     model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Optimize `log_post_u(u)` via L-BFGS-B and compute positive-definite Hessian Cholesky `L_chol`."""
-    is_model_b = model_family == "model_b_binned_gamma"
-    u_to_phys = unconstrained_to_physical_model_b_jax if is_model_b else unconstrained_to_physical_jax
-    if u0 is None:
-        if is_model_b:
+    use_multistart = u0 is None and model_family == "mond3d_free_a0"
+    if model_family == "model_b_binned_gamma":
+        u_to_phys = unconstrained_to_physical_model_b_jax
+        if u0 is None:
             th0 = np.array([1.0, 1.0, 1.0, 1.0, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
             u0 = physical_to_unconstrained_model_b_np(th0)
-        else:
+    elif model_family == "mond3d_fixed_theory":
+        u_to_phys = unconstrained_to_physical_mond3d_fixed_jax
+        if u0 is None:
+            th0 = np.array([1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+            u0 = physical_to_unconstrained_mond3d_fixed_np(th0)
+    elif model_family == "mond3d_free_a0":
+        u_to_phys = unconstrained_to_physical_mond3d_free_a0_jax
+        if u0 is None:
+            th0 = np.array([-0.30, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+            u0 = physical_to_unconstrained_mond3d_free_a0_np(th0)
+    else:
+        u_to_phys = unconstrained_to_physical_jax
+        if u0 is None:
             th0 = np.array([0.05, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
             u0 = physical_to_unconstrained_np(th0)
 
@@ -44,13 +60,35 @@ def compute_map_and_whitening(
         val, g = vg(jnp.asarray(u_np, dtype=jnp.float64))
         return -float(val), -np.asarray(g, dtype=np.float64)
 
-    res = minimize(
-        _obj,
-        np.asarray(u0, dtype=np.float64),
-        method="L-BFGS-B",
-        jac=True,
-        options={"gtol": 1e-7, "ftol": 1e-13, "maxiter": 250},
-    )
+    if use_multistart:
+        # Check both the Newtonian (la0=-1.2) and canonical MOND (la0=0.0) basins to avoid the
+        # saturated-EFE vs. log10_mass_scale local minimum!
+        candidates = [
+            physical_to_unconstrained_mond3d_free_a0_np(
+                np.array([la0_init, 1.15, -0.50, -0.15, 0.0, 0.05, 1.8, 1.65], dtype=np.float64)
+            )
+            for la0_init in (-1.2, 0.0)
+        ]
+        best_res = None
+        for u_cand in candidates:
+            r_c = minimize(
+                _obj,
+                u_cand,
+                method="L-BFGS-B",
+                jac=True,
+                options={"gtol": 1e-7, "ftol": 1e-13, "maxiter": 250},
+            )
+            if best_res is None or r_c.fun < best_res.fun:
+                best_res = r_c
+        res = best_res
+    else:
+        res = minimize(
+            _obj,
+            np.asarray(u0, dtype=np.float64),
+            method="L-BFGS-B",
+            jac=True,
+            options={"gtol": 1e-7, "ftol": 1e-13, "maxiter": 250},
+        )
     u_map = np.asarray(res.x, dtype=np.float64)
     lp_map = -float(res.fun)
 

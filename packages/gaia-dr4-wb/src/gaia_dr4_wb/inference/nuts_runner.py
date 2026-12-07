@@ -16,7 +16,7 @@ import pandas as pd
 from ..contracts import ConvergenceGate, FitResult, ParameterSummary, RunSpec
 from ..likelihood.models import PARAM_NAMES, TOTAL_PRIOR_LOG_NORM, build_log_posterior, param_names_for_spec
 from ..physics.gravity import get_qumond_lut_np
-from .evidence import compute_delta_lnz_qumond_vs_newton
+from .evidence import compute_delta_lnz_qumond_vs_newton, compute_marginal_lnz
 from .local_map import compute_map_and_whitening
 from .megakernel import WbCpuMegakernel, WbCudaMegakernel, compile_cpu_megakernel, compile_cuda_megakernel
 from .pack import pack_catalog_for_spec
@@ -116,7 +116,9 @@ def _run_meganuts_backend(
     """Compile (hash-cached) and execute the `meganuts` C++17 CPU or persistent CUDA megakernel."""
     if spec.likelihood != "bspline6d":
         raise ValueError(f"meganuts backend requires likelihood='bspline6d', got {spec.likelihood!r}")
-    g_lut = get_qumond_lut_np(spec.g_ext_over_a0, spec.gravity_interp)
+    g_lut = packed.get("g_lut_override")
+    if g_lut is None:
+        g_lut = get_qumond_lut_np(spec.g_ext_over_a0, spec.gravity_interp)
     cache_dir = _meganuts_cache_dir()
     src_h = _megakernel_src_hash()
     if target == "cpu":
@@ -162,18 +164,29 @@ def run_fit_from_spec(
     n_orbits: int = 2_097_152,
     n_triple_draws: int = 131_072,
     precomputed_tab6: dict[str, np.ndarray] | None = None,
+    precomputed_tab3d: dict[str, Any] | None = None,
     compute_evidence: bool = False,
 ) -> FitResult:
     """Execute a complete inference run strictly from `RunSpec`, returning a fail-closed `FitResult`."""
     t0 = time.perf_counter()
     pnames = param_names_for_spec(spec)
     packed = pack_catalog_for_spec(
-        df, spec, n_orbits=n_orbits, n_triple_draws=n_triple_draws, precomputed_tab6=precomputed_tab6
+        df,
+        spec,
+        n_orbits=n_orbits,
+        n_triple_draws=n_triple_draws,
+        precomputed_tab6=precomputed_tab6,
+        precomputed_tab3d=precomputed_tab3d,
     )
     _, lp_u = build_log_posterior(packed, spec)
     map_info = compute_map_and_whitening(lp_u, model_family=spec.model_family)
     u_map, L_chol = map_info["u_map"], map_info["L_chol"]
-    hw = f"Local {platform.machine()} CPU"
+    import jax as _jax
+
+    if _jax.default_backend() == "gpu":
+        hw = f"JAX GPU ({_jax.devices()[0].device_kind})"
+    else:
+        hw = f"Local {platform.machine()} CPU"
 
     if spec.sampler == "local-map":
         params = {}
@@ -193,7 +206,16 @@ def run_fit_from_spec(
             hessian_pd=map_info["hessian_pd"],
         )
     elif spec.sampler == "psis-is":
-        o = run_sobol_psis_is(lp_u, u_map, L_chol, n_draws=spec.is_draws, seed=spec.seed)
+        is_chunk = 8 if spec.likelihood == "mond3d_bspline" else 64
+        o = run_sobol_psis_is(
+            lp_u,
+            u_map,
+            L_chol,
+            n_draws=spec.is_draws,
+            chunk_size=is_chunk,
+            seed=spec.seed,
+            model_family=spec.model_family,
+        )
         params = _summarize_weighted(o["samples_flat"], o["weights"], param_names=pnames)
         gate = ConvergenceGate(
             converged=o["psis_khat"] < 0.50 and o["ess_is"] >= 400.0,
@@ -225,6 +247,7 @@ def run_fit_from_spec(
             n_warmup=spec.n_warmup,
             n_samples=spec.n_samples,
             seed=spec.seed,
+            model_family=spec.model_family,
         )
         h = compute_split_rhat_ess(o["chains"])
         params = _summarize_chains(o["chains"], param_names=pnames)
@@ -241,9 +264,22 @@ def run_fit_from_spec(
         )
 
     delta_lnz: float | None = None
-    if compute_evidence and spec.model_family == "model_a_alpha_grav":
-        ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
-        delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
+    lnz_marginal: float | None = None
+    if compute_evidence:
+        if spec.model_family == "model_a_alpha_grav":
+            ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
+            delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
+        elif spec.model_family in ("mond3d_fixed_theory", "mond3d_free_a0"):
+            u_center, L_ev = u_map, L_chol
+            if spec.sampler in _MCMC_RUNNERS and "u_chains" in o:
+                u_flat = o["u_chains"].reshape(-1, len(u_map))
+                if len(u_flat) > 2 * len(u_map):
+                    u_center = np.mean(u_flat, axis=0)
+                    cov_emp = np.cov(u_flat, rowvar=False)
+                    cov_emp = 0.5 * (cov_emp + cov_emp.T) + 1e-8 * np.eye(len(u_map))
+                    L_ev = np.linalg.cholesky(cov_emp)
+            ev_m = compute_marginal_lnz(lp_u, u_center, L_ev, n_draws=2048, df=4.0, scale_inflate=1.35, seed=spec.seed)
+            lnz_marginal = float(ev_m["lnz_is"])
 
     if gate.quarantined:
         verdict = "QUARANTINED"
@@ -253,7 +289,7 @@ def run_fit_from_spec(
             verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
         else:
             verdict = "INCONCLUSIVE"
-    else:
+    elif spec.model_family == "model_b_binned_gamma":
         g_wide = params["gamma_g_gt10kau"]
         if abs(g_wide.median - 1.0) <= 2.5 * max(g_wide.std, 1e-6) and (1.16 - g_wide.median) >= 3.0 * max(
             g_wide.std, 1e-6
@@ -261,6 +297,14 @@ def run_fit_from_spec(
             verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
         else:
             verdict = "INCONCLUSIVE"
+    elif spec.model_family == "mond3d_free_a0":
+        la0 = params["log10_a0_over_fid"]
+        if (0.0 - la0.median) >= 3.0 * max(la0.std, 1e-6):
+            verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        else:
+            verdict = "INCONCLUSIVE"
+    else:
+        verdict = "INCONCLUSIVE"
 
     return FitResult(
         spec_name=spec.name,
@@ -272,6 +316,7 @@ def run_fit_from_spec(
         wall_sec=round(time.perf_counter() - t0, 3),
         cost_usd=0.0,
         log_post_map=round(float(map_info["log_post_map"]), 4),
+        lnz_marginal=lnz_marginal,
         delta_lnz_qumond_minus_newton=delta_lnz,
         gate=gate,
         parameters=params,
