@@ -1,6 +1,6 @@
 # meganuts
 
-> **A header-only persistent CUDA & C++17 megakernel NUTS engine — built for humans and coding agents chasing `10–188×` exact Bayesian sampling speedups.**
+> **A header-only persistent CUDA & C++17 megakernel NUTS engine — built for humans and coding agents chasing `10–443×` exact Bayesian sampling speedups.**
 
 **PyPI:** `meganuts` · **Import:** `import meganuts` · **CLI:** `meganuts`
 
@@ -25,7 +25,7 @@ Meanwhile, writing a 50–150 line analytic likelihood and gradient functor in C
 - **Header-only CUDA & C++17 NUTS core (`<meganuts/meganuts.cuh>`):**
   - Zero-recursion, `__shared__`-resident iterative NUTS state machine (`FlatNutsMachine<DIM, MAX_TREE_DEPTH>`) for any dimension `DIM >= 1` (odd or even).
   - Bit-exact counter-based `Philox4x32-10` RNG, Betancourt generalized U-turn checks, multinomial subtree sampling, progressive merging, and Hoffman–Gelman dual averaging.
-  - Built-in **MAP + Hessian Cholesky whitening** (`u = u_map + L_chol @ z`, `g_z = L_chol^T @ g_u`) so NUTS samples an isotropic target with ~40 warmup steps.
+  - Built-in **MAP + Hessian Cholesky whitening** (`u = u_map + L_chol @ z`, `g_z = L_chol^T @ g_u`) so NUTS samples an isotropic target with `25–40` warmup steps.
   - Optional **persistent SM work-stealing** (`atomicAdd`), `clock64()` straggler telemetry, spatial **Morton / Z-order sorting**, and reusable **shared-memory tile bitmaps** for runtime sparse table pre-contraction.
 - **Bit-exact `$0` CPU mirror (`cpu_runner.hpp`):** Compile and debug the exact same `Model` header on macOS/Linux CPUs with `g++`/`clang++` before touching a GPU.
 - **Fail-closed 5-Gate Equivalence Verifier (`meganuts.verify`):** Pointwise log-prob & gradient parity vs. JAX/PyTorch/finite differences (Gate 1), marginals (Gate 2), full `D×D` correlation matrix (Gate 3), Wasserstein-1 + 5-fold quadratic C2ST AUC (Gate 4), and rank-normalized split-`R̂`, bulk/tail ESS, and zero divergences (Gate 5).
@@ -94,21 +94,22 @@ struct LogisticModel : meganuts::ModelDefaults</*Dim=*/5, /*BlockThreads=*/256> 
 
 ---
 
-## Real-World Proof Point: `171×–185×` Exact Speedup on A100
+## Real-World Proof Point: `418×–443×` Exact Speedup on A100
 
-On a real astrophysics hierarchical inference problem (Gaia DR4 wide-binary gravity test: `D = 8` parameters, 6D cubic B-spline + 5D selection + 2D mixture likelihood, **zero approximations**, **5/5 equivalence gates PASS**):
+On a real astrophysics hierarchical inference problem (Gaia DR4 wide-binary gravity test: `N = 4,518` pairs, `D = 8` parameters, 6D cubic B-spline + 5D selection + 2D mixture likelihood, **zero approximations**, **over-dispersed `init_scale = 1.5`**, **Stan `target_accept = 0.80`**, **5/5 equivalence gates PASS**, all baselines measured live on the same A100-80GB VM):
 
-| Waterfall Stage | Config (`ESS_bulk`) | Wall (s) | `ESS/s` | Step | Cumulative |
+| Waterfall Stage | Config (`ESS_bulk`) | Wall (s) | `ESS/s` | Step | Cumulative vs. `B0` |
 |---|---|---:|---:|---:|---:|
-| 0. Out-of-the-Box NumPyro (`B0`) | `4ch × 1200` (`4.8k`) | `118.92s` | `40.4` | `1.00×` | `1.0×` |
-| 1. + MAP & Hessian Whitening | `8ch × 1000` (`8.0k`) | `61.64s` | `129.8` | `3.22×` | `3.2×` |
-| 2. + Flat-Scan FSM-NUTS | `16ch × 550` (`8.8k`) | `35.69s` | `246.6` | `1.90×` | `6.1×` |
-| 3. + Persistent CUDA Megakernel (`V0`) | `216ch × 100` (`21.6k`) | `46.13s` | `468.2` | `1.90×` | `11.6×` |
-| 4. + 4D Cell-Morton Pair Sort | `216ch × 100` (`21.6k`) | `34.57s` | `624.8` | `1.33×` | `15.5×` |
-| 5. + Active-Tile Pre-Contraction (`V3`) | `216ch × 100` (`21.6k`) | `5.74s` (`4.51s`) | `3,765.8` (`4,785.0`) | **`6.03×`** | **`93.3×` (`118.4×`)** |
-| 6. + Pure-Register FP64 Tensor Cores (`V4`) | `108ch × 200` (`21.6k`) | **`3.125s`** | **`6,911.6`** | **`1.44×`** | **`171.1×`** |
+| 0. Un-Whitened NumPyro (`B0`, pre-JIT) | `4ch × (500+500)` (`2.0k`) | `77.98s` | `25.65` | `1.00×` | `1.0×` |
+| 1. + MAP & Hessian Whitening (`B1`, pre-JIT) | `8ch × (40+250)` (`2.0k`) | `20.17s` | `99.18` | `3.87×` | `3.9×` |
+| 2. + Persistent CUDA Megakernel (`V0`) | `216ch × 100` (`21.6k`) | — | `~357` | `~3.6×` | `~14×` |
+| 3. + 4D Cell-Morton Pair Sort (`V1`) | `216ch × 100` (`21.6k`) | — | `~475` | `1.33×` | `~18.5×` |
+| 4. + Active-Tile Pre-Contraction (`V2/V3`) | `216ch × 100` (`21.6k`) | `4.51s` | `4,785` | `~10.1×` | `187×` |
+| 5. + Pure-Register FP64 Tensor Cores (`V4/V5`) | `108ch × 200` (`21.6k`) | `3.09s` | `6,988` | `1.46×` | `272×` |
+| 6. + Tile-Major `pp6` + 2-Tile Pipeline + SoA + `384t` (`V5.5`) | `108ch × (25+200)` (`21.6k`) | **`2.012s`** | **`10,735`** | **`1.54×`** | **`418.5×`** |
+| 7. **V5.5 Production Peak (`32.4k` draws)** | **`108ch × (25+300)` (`32.4k`)** | **`2.852s`** | **`11,359`** | **`1.06×`** | **`442.8×`** |
 
-*Peak throughput: **`7,466 ESS/s` (`184.8×`)** at `108ch × 300` (`4.34s`, `32.4k` draws, `5/5` gates PASS).*
+*End-to-end single-fit speedup including the one-time `3.34s` MAP + Hessian whitening: **`157×–204×`** vs. pre-JIT `B0` (**`108×–115×`** sampling / **`47×–62×`** end-to-end vs. whitened NumPyro `B1`), with `0.000e+00` CPU parity, `R̂ = 1.0000`, `0` divergences, `max|ΔR| = 0.016`, and `C2ST AUC = 0.49–0.51`.*
 
 ---
 
@@ -116,5 +117,5 @@ On a real astrophysics hierarchical inference problem (Gaia DR4 wide-binary grav
 
 - **Hello World:** [`examples/01_eight_schools/`](examples/01_eight_schools/) (`DIM = 10` hierarchical model, dual CPU + CUDA)
 - **Data-Parallel GLM:** [`examples/02_logistic_regression/`](examples/02_logistic_regression/) (odd `DIM = 5`, full 5-Gate CPU test)
-- **Flagship Case Study:** [`examples/03_gaia_dr4_wide_binaries/`](examples/03_gaia_dr4_wide_binaries/) (`93.3×` exact A100 waterfall)
+- **Flagship Case Study:** [`examples/03_gaia_dr4_wide_binaries/`](examples/03_gaia_dr4_wide_binaries/) (`418×–443×` exact A100 waterfall)
 - **Architecture & Guides:** [`docs/architecture.md`](docs/architecture.md) · [`docs/silicon-playbook.md`](docs/silicon-playbook.md) · [`AGENTS.md`](AGENTS.md) · [`skills/meganuts/SKILL.md`](skills/meganuts/SKILL.md)

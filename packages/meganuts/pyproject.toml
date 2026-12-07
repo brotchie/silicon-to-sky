@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "meganuts"
-version = "0.1.0"
+version = "0.2.0"
 description = "Header-only persistent CUDA & C++17 megakernel NUTS sampler with 5-gate equivalence verification and agent optimization guides."
 readme = "README.md"
 license = { text = "MIT" }

@@ -36,7 +36,7 @@ Never jump straight to expensive cloud GPU runs when iterating:
    ```
 2. **Tier 1 — Single Primary Posterior (`$0` Local or `< $0.01` GPU):**
    - Forward-only Sobol Student-$t_6$ Importance Sampling (`--backend psis-is`, certified when `psis_khat < 0.50` and `min_ess_bulk >= 400`).
-   - Or [`meganuts`](../../../meganuts/) C++17 CPU (`WbCpuMegakernel`) / persistent CUDA megakernel (`WbCudaMegakernel` / `--backend cuda-megakernel`: **`3.67–5.74s/fit`, `3,766 ESS/s` on A100, `5/5` gates PASS**).
+   - Or [`meganuts`](../../../meganuts/) C++17 CPU (`WbCpuMegakernel`) / persistent CUDA megakernel (`WbCudaMegakernel` / `--backend cuda-megakernel`: **`2.01s/fit`, `10,735–11,359 ESS/s` on A100, `418×–443×` vs. un-whitened NumPyro, `5/5` gates PASS**).
 3. **Tier 2 — Full 65-Fit Ablation & Jackknife Suite (`< $0.25` Total on `cuda-megakernel`):**
    ```bash
    # Always dry-run first to inspect spec count and estimated cost!

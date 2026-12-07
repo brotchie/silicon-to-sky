@@ -21,21 +21,21 @@ Testing Newtonian gravity vs. Milgromian QUMOND + External Field Effect (EFE) at
   - Precomputed **6D $C^2$ natural cubic B-spline** (`[17, 9, 104, 104, 11, 9]`) with custom analytic JAX VJP + exact disk integral normalization `Z_wb = (1 - f_tr) * Z_pure + f_tr * Z_trip` over `v_tilde < vt_max`.
   - Independent **Polar-Harmonic** (`cos 2kφ`) and **Exact 3D Gauss–Hermite Quadrature** (`exact3d_qr`) verification kernels.
 - **Right-Sized Sampler Ladder + `meganuts` Megakernel (`gaia_dr4_wb.inference`):**
-  - From `< 3s` `$0` local MAP+Laplace (`local-map`) and forward-only Sobol Student-$t_6$ PSIS-IS (`psis-is`) to whitened JAX HMC/NUTS and the [`meganuts`](../meganuts/) persistent CUDA & C++17 megakernel (**`3.13s` / `6,912–7,466 ESS/s` = `171×–185×` vs. NumPyro on A100 via pure-register IEEE FP64 Tensor Cores**).
+  - From `< 3s` `$0` local MAP+Laplace (`local-map`) and forward-only Sobol Student-$t_6$ PSIS-IS (`psis-is`) to whitened JAX HMC/NUTS and the [`meganuts`](../meganuts/) V5.5 persistent CUDA & C++17 megakernel (**`2.01s` / `10,735–11,359 ESS/s` = `418×–443×` vs. un-whitened NumPyro, `108×–115×` vs. whitened NumPyro on A100 via tile-major 2-tile pipelined IEEE FP64 Tensor Cores**).
 - **Fail-Closed `ConvergenceGate` & Deterministic Synthesis:**
   - Automatically quarantines any fit violating `max_rhat <= 1.015`, `min_ess_bulk >= 400`, `n_divergences == 0` (or `psis_khat < 0.50` for IS).
   - `wb synthesize` regenerates `results.json`, SHA-256 manifests, and the interactive light-mode HTML explorer with bit-identical hashes across runs.
 
 ---
 
-## Sampler Ladder (`N = 6,061` pairs, `D = 8` parameters)
+## Sampler Ladder (`N = 4,518–6,061` pairs, `D = 8` parameters)
 
 | Backend (`--backend`) | Hardware | Wall / Fit | Est. Cost / 65 Fits | Best For |
 |---|---|---:|---:|---|
 | `local-map` | Local CPU | `~2.5s` | **`$0.00`** | Tier-0 point estimates, Hessians, jackknives, smoke debugging |
 | `psis-is` | Local CPU / GPU | `~9.8s` (A100) | `$0.55` (`$0` local) | Fast forward-only Sobol Student-$t_6$ IS certified by `psis_khat < 0.5` |
 | `whitened-nuts` / `chees-hmc` | Local CPU / GPU | `~35–60s` | `$0.00` local | Pure-JAX MCMC verification without C++/CUDA compilation |
-| `cuda-megakernel` (`meganuts`) | A100 / L4 GPU | **`3.13s` (A100)** | **`~$0.14 – $0.22`** | Full exact NUTS (`21.6k` draws, IEEE FP64 Tensor Cores, `5/5` equivalence gates PASS) |
+| `cuda-megakernel` (`meganuts` V5.5) | A100 / L4 GPU | **`2.01s` (A100)** | **`~$0.11 – $0.20`** | Full exact NUTS (`21.6k` draws, `init_scale=1.5`, `ta=0.80`, `5/5` equivalence gates PASS) |
 
 ---
 

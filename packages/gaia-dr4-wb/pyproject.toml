@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gaia-dr4-wb"
-version = "1.1.0"
+version = "1.2.0"
 description = "Gaia DR4 wide-binary gravity & orbital population inference (3D dust, pluggable MS masses, C^2 cubic B-spline likelihoods, meganuts megakernel, and wb CLI)."
 readme = "README.md"
 license = { text = "MIT" }
@@ -34,7 +34,7 @@ dependencies = [
     "numpyro>=0.15",
     "gaia-dr4-io>=0.1.0",
     "gaia-dr4-epochs>=0.1.0",
-    "meganuts>=0.1.0",
+    "meganuts>=0.2.0",
 ]
 
 [project.optional-dependencies]

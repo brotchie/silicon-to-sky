@@ -1,10 +1,10 @@
-"""Python wrappers for the Gaia DR4 Wide-Binary V3 Megakernel powered by `meganuts`.
+"""Python wrappers for the Gaia DR4 Wide-Binary V5.5 Megakernel powered by `meganuts`.
 
 Provides:
   - `morton_sort_wb_bundle(bundle)` — 4D Cell-Morton pair sort via `meganuts.cell_morton_perm` (< 1 ms)
   - `compile_cpu_megakernel()` / `compile_cuda_megakernel()` — thin wrappers around `meganuts.compiler`
-  - `WbCpuMegakernel` — multi-threaded C++17 CPU mirror ($0 local Gate 1 verification & CPU fan-out)
-  - `WbCudaMegakernel` — persistent GPU context running V3-Scalar Active-Tile + optional SM Work-Stealing
+  - `WbCpuMegakernel` — multi-threaded C++17 CPU mirror ($0 local Gate 0/1 verification & CPU fan-out)
+  - `WbCudaMegakernel` — persistent GPU context running V5.5 Tile-Major 2-Tile Pipelined FP64 Tensor-Core NUTS
 """
 
 from __future__ import annotations
@@ -276,7 +276,7 @@ class WbCpuMegakernel:
 
 
 class WbCudaMegakernel:
-    """Persistent GPU context for V3-Scalar Active-Tile CUDA NUTS Megakernel (`wb_cuda.cu`)."""
+    """Persistent GPU context for V5.5 Tile-Major 2-Tile Pipelined FP64 Tensor-Core CUDA NUTS Megakernel (`wb_cuda.cu`)."""
 
     def __init__(
         self,

@@ -8,8 +8,8 @@ A concrete, silicon-verified field guide distilled from optimizing a `655 MB` 6D
 
 Order your engineering work by **ROI × certainty**, testing each lever in isolation:
 
-1. **MAP + Hessian Cholesky Whitening (`~3.2×`, `$0`, 5 minutes):**
-   - Eliminate slow dense-mass adaptation (`700` warmup steps → `40` identity-mass steps).
+1. **MAP + Hessian Cholesky Whitening (`~3.9×`, `$0`, 5 minutes):**
+   - Eliminate slow dense-mass adaptation (`500–700` warmup steps → `25–40` identity-mass steps).
    - Always optimize MAP in unconstrained space (`u`) with `meganuts.compute_map_whitening`, and check `condition_number` (`< 1e4` healthy).
 2. **Persistent Block-per-Chain CUDA Megakernel (`~3.6×` over whitened NumPyro):**
    - Run 1 chain per thread block (`108` or `216` blocks on A100's `108` SMs).
@@ -73,13 +73,13 @@ When global active-tile scratch across `108` blocks exceeds L2 (`108 × 1.6 MB =
 
 ### Measured A100-80GB Head-to-Head (`N = 4,518`, `108 × 200`, `5/5` Gates Passing, `max|ΔLL| = 4.5e-13`)
 
-| Metric (`ncu --set full` + `clock64()`) | V5 (`Table-to-Datum`, Global `scratch_q4`) | V6.2 (`Datum-to-Tile`, `132 KB` SMEM / `60 KB` L1) |
-|---|---:|---:|
-| **Global Scratch VRAM (`108` blocks)** | `2,860 MB` (`26.5 MB/block`) | **`18.5 MB` (`175.6 KB/block`, `154×` smaller!)** |
-| **HBM2e DRAM Bandwidth (`% SOL`)** | `524.0 GB/s` (`25.7%`) | **`148.5–173.4 GB/s` (`7.7–9.0%`, `3.0–3.5×` lower!)** |
-| **L2 Cache Hit Rate** | `66.5%` | **`81.0–81.6%`** |
-| **Executed Active IPC / Cycles per Inst** | `0.67` IPC / `11.91` cyc | **`0.83` IPC (`+23.9%`) / `9.65` cyc (`-19.0%`)** |
-| **Wall Time (`21.6k` / `32.4k` draws)** | **`3.08–3.14s` / `4.30–4.53s`** | `3.27s` (`+4.0%`) / `4.68s` (`+3.4%`) |
+| Metric (`ncu --set full` + `clock64()`) | V5 (`Table-to-Datum`, `256t`) | **V5.5 Promoted (`384t` Tile-Major)** | V6.2 (`Datum-to-Tile`, `132 KB` SMEM) |
+|---|---:|---:|---:|
+| **Global Scratch VRAM (`108` blocks)** | `2,860 MB` (`26.5 MB/block`) | `2,860 MB` (`26.5 MB/block`) | **`18.5 MB` (`175.6 KB/block`, `154×` smaller!)** |
+| **HBM2e DRAM Bandwidth (`% SOL`)** | `524.0 GB/s` (`25.7%`) | `460–510 GB/s` (`~23%`) | **`148.5–173.4 GB/s` (`7.7–9.0%`, `3.0–3.5×` lower!)** |
+| **L1 / L2 Cache Hit Rate** | `46.7%` / `66.5%` | **`62.1%` / `71.4%`** | `~55%` / **`81.0–81.6%`** |
+| **Executed Active IPC** | `0.67` IPC | **`1.06` IPC (`+58%`)** | `0.83` IPC (`+23.9%`) |
+| **Wall Time (`21.6k` / `32.4k` draws)** | `3.09s` / `4.30s` | **`2.01s` / `2.85s` (`10.7k–11.4k ESS/s`)** | `3.27s` / `4.68s` |
 
 ### The Exact Crossover Rule
 Let $W_{\text{active}}$ be the single-step deduplicated active stencil footprint (`3,621` `4×4` tiles = **`695 KB`** on Gaia DR4) and $S_{\text{SM}}$ be per-block Shared Memory (`132 KB` with `60 KB` L1 carveout on A100):

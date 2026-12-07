@@ -1,6 +1,6 @@
 ---
 name: meganuts
-description: Port any differentiable Bayesian likelihood (JAX/NumPyro/PyMC/Stan) into a 10–100x faster single-launch persistent CUDA & C++17 NUTS megakernel using `meganuts`, verified with fail-closed 5-gate posterior equivalence.
+description: Port any differentiable Bayesian likelihood (JAX/NumPyro/PyMC/Stan) into a 10–440x faster single-launch persistent CUDA & C++17 NUTS megakernel using `meganuts`, verified with fail-closed 5-gate posterior equivalence.
 ---
 
 # Skill: Porting & Optimizing a Likelihood with `meganuts`
@@ -28,7 +28,7 @@ Skip this approach if `D > 128` (where `L_chol` and NUTS tree frames exceed SMEM
    w = meganuts.compute_map_whitening(logp_and_grad_u, u0)
    u_map, L_chol = w["u_map"], w["L_chol"]
    ```
-   *Why:* Transforming `u = u_map + L_chol @ z` turns correlated posteriors into near-unit Gaussians in `z`-space, cutting NUTS warmup from `700+` dense-mass steps down to **`40` identity-mass steps** (`~3.2×` speedup before writing a line of CUDA!).
+   *Why:* Transforming `u = u_map + L_chol @ z` turns correlated posteriors into near-unit Gaussians in `z`-space, cutting NUTS warmup from `500–700+` dense-mass steps down to **`25–40` identity-mass steps** (`~3.9×` speedup before writing a line of CUDA!).
 3. Generate `20` random draws `z_pts ~ Normal(0, 1.5)` clipped to `[-4, 4]` and cache exact reference `(ref_lp, ref_gz)` in FP64.
 4. For production certification, freeze ONE gold-standard reference posterior (`ref_32k.npz`, `>= 20,000` independent draws, `max_rhat < 1.001`, `0` divergences).
 
@@ -54,8 +54,9 @@ Before touching any GPU:
    - **Runtime Active-Tile Pre-Contraction (`meganuts::ActiveTileBitmap<N_TILES>`):** If your likelihood indexes a large multi-D table with **global** (parameter-only) axes and **per-datum** axes:
      - First measure active-tile sparsity locally on real data (`%` of tiles touched).
      - If sparsity `< 25%`, use `prepare_step` to mark active tiles in SMEM, pre-contract the global axes ONCE into a compact `float4` (`double4` for small `Z` tables) scratchpad, and read coherent `scratch[idx]` in `eval_datum` (`3–6×` speedup + massive spill collapse!).
-   - **Pure-Register IEEE FP64 Tensor Cores (`mma.sync.aligned.m8n8k4.row.col.f64`) + Load Hoisting (`sm_80` / `sm_90`):** Use `clock64()` inside `prepare_step` vs. `eval_datum` first so Amdahl's law guides optimization. When active-tile contraction (`Pass 1a`) is `> 20%` of step time, contract `4×4` tiles directly in registers via inline PTX `mma.sync.aligned.m8n8k4.row.col.f64` (avoid `nvcuda::wmma` SMEM staging!) and **hoist all `__ldg` global loads ahead of the `asm volatile("mma.sync...")` block** so memory requests overlap in flight (`MLP = 8×`). Guard with `#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 900)` so `sm_89` (L4) and CPU fall back cleanly to scalar FP64.
-   - **Occupancy & Zero-Spill Register Tuning:** Always benchmark uncapped registers (`maxrregcount=None` → `1 blk/SM`, `~0` spills, `108ch × 200` on `108` SMs) against `-maxrregcount=128` (`2 blk/SM`, `216ch × 100`). Once Tensor Cores accelerate `Pass 1a`, eliminating `~900 B/thread` of stack spills into L1 + halving duplicate 40-step chain warmups makes `255r` (`108ch × 200`) `1.20×` faster than `128r` (`3.125s` vs. `3.720s`).
+   - **Pure-Register IEEE FP64 Tensor Cores (`mma.sync.aligned.m8n8k4.row.col.f64`) + Tile-Major 2-Tile Pipelining (`sm_80` / `sm_90`):** Use `meganuts profile --ncu --sass` (Nsight Compute PMU + SASS audit) to locate sector amplification and L1TEX scoreboard stalls. Store `4×4` tile cells contiguously (`pp6_tiled[..., 16]`) for `100%`-coalesced `128 B` warp reads, transpose via pure-register `__shfl_sync`, and software-pipeline tile `k+1`'s loads ahead of tile `k`'s `mma.sync` (`MLP = 16`). Guard with `#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 900)` so `sm_89` (L4) and CPU fall back cleanly to scalar FP64.
+   - **Zero-Spill Stencils & `384`-Thread Occupancy:** Never index small local arrays by runtime loop variables (`wa[oa]`) — use `meganuts::bspline_pick4(oa, wa)`. Keep `block_eval_model` `__forceinline__` and thread-0 FSM `__noinline__`. Test `384` threads/block (`__launch_bounds__(384, 1)` → `3.0` warps/sched @ `168` regs, `+50%` occupancy without doubling chain warmups): on Gaia DR4 this lifted active IPC from `0.67 → 1.06` (`3.09s → 2.01s`, `10,735–11,359 ESS/s`, `418×–443×` vs. un-whitened NumPyro `B0`).
+   - **Over-Dispersed Initialization & Whitened Dual Averaging:** Always test and certify at over-dispersed `init_scale = 1.5` (Stan `target_accept = 0.80`, `n_warmup = 25`, `da_mu_mult = 2.0`) so warmup robustness isn't over-fit to tight MAP starts.
    - **Persistent SM Work-Stealing (`d_next_chain != nullptr`):** Enable when `n_chains > n_blocks` (e.g., `216` chains on `108` A100 SMs) and monitor `max(block_cycles) / mean(block_cycles)` (target `< 1.08×`).
 
 ### Step 5 — Fail-Closed 5-Gate Certification

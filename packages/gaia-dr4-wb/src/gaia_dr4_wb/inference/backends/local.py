@@ -1,4 +1,4 @@
-"""Local CPU/GPU backend and empirical hardware cost estimator derived from Horse Race & meganuts V3 measurements."""
+"""Local CPU/GPU backend and empirical hardware cost estimator derived from A100 benchmarks & meganuts V5.5 measurements."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ ESTIMATED_COST_USD_PER_FIT: dict[str, float] = {
     "psis-is": 0.0085,  # 9.8s Sobol Student-t_6 IS on A100 ($0.55 / 65 fits), $0 locally
     "modal-cpu-fanout": 0.0236,  # 4vCPU/8GB @ $0.25/hr ($1.53 / 65 fits)
     "modal-gpu": 0.0381,  # Pure-JAX ChEES-HMC / FSM-NUTS on A100 ($2.48 / 65 fits)
-    "cuda-megakernel": 0.0030,  # meganuts V3-Scalar persistent CUDA megakernel: 3.67s/fit on A100 ($0.195 / 65 fits)
+    "cuda-megakernel": 0.0017,  # meganuts V5.5 persistent CUDA megakernel: 2.01s/fit on A100 ($0.11 / 65 fits)
 }
 
 

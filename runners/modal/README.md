@@ -1,6 +1,6 @@
 # Modal GPU Runners (`runners/modal/`)
 
-One-command cloud GPU runners for `silicon-to-sky` packages on [Modal](https://modal.com), using the `meganuts` persistent CUDA megakernel (`3.67–5.74s/fit` on `A100-80GB`, `~$0.18–$0.40` for full Gaia DR4 suites).
+One-command cloud GPU runners for `silicon-to-sky` packages on [Modal](https://modal.com), using the `meganuts` V5.5 persistent CUDA megakernel (`2.01s/fit` / `10,735–11,359 ESS/s` on `A100-80GB`, `~$0.11–$0.25` for full Gaia DR4 suites).
 
 ## Prerequisites
 
@@ -54,6 +54,7 @@ uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
 | `--bundle-dir` | `$GAIA_DR4_BUNDLE_DIR` | Local directory containing `dr4_wb_primary_catalog.parquet` |
 | `--gpu` | `A100-80GB` | Modal GPU tier (`A100-80GB` or `L4`) |
 | `--n-chains` | `108` | Parallel chains for `cuda-megakernel` (`108 × 200 = 21.6k` draws) |
+| `--n-warmup` | `25` | Whitened dual-averaging warmup steps per chain (`init_scale=1.5`, `ta=0.80`) |
 | `--n-samples` | `200` | Post-warmup draws per chain |
 | `--evidence` | `False` | Also compute 7D Bayes factor `delta_lnz_qumond_minus_newton` on Model A specs |
 | `--profile-ncu` | `False` | Run NVIDIA Nsight Compute (`ncu --set full`) + `cuobjdump` SASS hardware audit |

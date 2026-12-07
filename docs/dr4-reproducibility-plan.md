@@ -14,7 +14,7 @@ All core math, 3D dust, mass relations, AGIS/RVS epoch kernels, 6D $C^2$ cubic B
    - Content-hash-bound atomic per-spec checkpoints (`<out_dir>/<spec_name>_<spec_hash>.json`).
    - `--resume` skipping already-converged checkpoints and `--only` filtering.
    - Support for both `ablations_v1p1.json` and `jackknife_12patch.json` (expanding `base` + `patches` into 12 `RunSpec`s).
-3. Wire `inference/backends/modal_gpu.py` to dispatch a batch of `RunSpec`s onto a single Modal A100 container running `WbCudaMegakernel` (`~3.67s/fit`, `$0.195` for 65 fits), enforcing `--max-budget-usd` fail-closed (exit code `4`) before launch.
+3. Wire `inference/backends/modal_gpu.py` to dispatch a batch of `RunSpec`s onto a single Modal A100 container running `WbCudaMegakernel` (`~2.01s/fit`, `~$0.11` for 65 fits), enforcing `--max-budget-usd` fail-closed (exit code `4`) before launch.
 
 **Exit gate:** `wb fit --spec specs/primary_v1p1.json --backend cpp-cpu-nuts --json` and `wb ablate --suite specs/ablations_v1p1.json --backend local-map --execute --out ./out --json` run end-to-end locally with zero manual glue.
 

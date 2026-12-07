@@ -1,4 +1,4 @@
-"""One-command Modal A100/L4 GPU runner for Gaia DR4 wide-binary inference (`meganuts` V3 CUDA megakernel).
+"""One-command Modal A100/L4 GPU runner for Gaia DR4 wide-binary inference (`meganuts` V5.5 CUDA megakernel).
 
 Example:
     modal run runners/modal/run_dr4_wb.py --suite all --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb --out-dir ./outputs/dr4_wb
@@ -102,7 +102,7 @@ def _estimate_suite_cost_usd(specs: list[dict[str, Any]], gpu: str) -> tuple[flo
     sec = 45.0
     for s in specs:
         if s["sampler"] == "cuda-megakernel":
-            sec += 3.20 if gpu.startswith("A100") else 14.0
+            sec += 2.10 if gpu.startswith("A100") else 10.0
         elif s.get("likelihood") == "exact3d_qr":
             sec += 35.0
         else:
@@ -308,7 +308,7 @@ def main(
     bundle_dir: str = "",
     gpu: str = "A100-80GB",
     n_chains: int = 108,
-    n_warmup: int = 40,
+    n_warmup: int = 25,
     n_samples: int = 200,
     evidence: bool = False,
     profile_ncu: bool = False,

@@ -153,7 +153,7 @@ def _run_meganuts_backend(
         )
     finally:
         mk_cuda.close()
-    return out, "CUDA GPU (meganuts V4 FP64-TensorCore Megakernel)"
+    return out, "CUDA GPU (meganuts V5.5 Tile-Major FP64-TensorCore Megakernel)"
 
 
 def run_fit_from_spec(

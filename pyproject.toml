@@ -1,6 +1,6 @@
 [project]
 name = "silicon-to-sky"
-version = "0.1.0"
+version = "0.2.0"
 description = "GPU-accelerated astronomy, astrophysics, and Bayesian inference packages — from bare-metal CUDA silicon to sky surveys."
 readme = "README.md"
 license = { text = "MIT" }
