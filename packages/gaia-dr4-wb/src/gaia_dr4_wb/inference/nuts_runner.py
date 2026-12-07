@@ -98,6 +98,14 @@ def _meganuts_cache_dir() -> Path:
     return d
 
 
+def _megakernel_src_hash() -> str:
+    mk_dir = Path(__file__).resolve().parent / "megakernel"
+    h = hashlib.sha256()
+    for fname in ("wb_model.cuh", "wb_cpu.cpp", "wb_cuda.cu"):
+        h.update((mk_dir / fname).read_bytes())
+    return h.hexdigest()[:12]
+
+
 def _run_meganuts_backend(
     packed: dict[str, Any],
     spec: RunSpec,
@@ -105,13 +113,14 @@ def _run_meganuts_backend(
     L_chol: np.ndarray,
     target: str,
 ) -> tuple[dict[str, Any], str]:
-    """Compile (cached) and execute the `meganuts` V3 C++17 CPU or persistent CUDA megakernel."""
+    """Compile (hash-cached) and execute the `meganuts` C++17 CPU or persistent CUDA megakernel."""
     if spec.likelihood != "bspline6d":
         raise ValueError(f"meganuts backend requires likelihood='bspline6d', got {spec.likelihood!r}")
     g_lut = get_qumond_lut_np(spec.g_ext_over_a0, spec.gravity_interp)
     cache_dir = _meganuts_cache_dir()
+    src_h = _megakernel_src_hash()
     if target == "cpu":
-        so_path = cache_dir / "libwb_v3_cpu.so"
+        so_path = cache_dir / f"libwb_mk_cpu_{src_h}.so"
         if not so_path.exists():
             compile_cpu_megakernel(out_so=so_path)
         mk = WbCpuMegakernel(so_path, packed, g_lut, TOTAL_PRIOR_LOG_NORM)
@@ -125,11 +134,14 @@ def _run_meganuts_backend(
         )
         return out, f"Local {platform.machine()} CPU (meganuts C++17 MT)"
 
-    so_path = cache_dir / "libwb_v3_cuda.so"
+    so_path = cache_dir / f"libwb_mk_cuda_{src_h}.so"
     if not so_path.exists():
         compile_cuda_megakernel(out_so=so_path)
     mk_cuda = WbCudaMegakernel(so_path, packed, g_lut, TOTAL_PRIOR_LOG_NORM, max_scratch_blocks=max(spec.n_chains, 108))
     try:
+        # When n_chains > 108 on uncapped-register (`1 blk/SM`) builds, persistent 108-block SM work-stealing
+        # eliminates wave stragglers and halves scratch memory!
+        ws_blocks = 108 if spec.n_chains > 108 else 0
         out = mk_cuda.run_nuts(
             u_map,
             L_chol,
@@ -137,10 +149,11 @@ def _run_meganuts_backend(
             n_warmup=spec.n_warmup,
             n_samples=spec.n_samples,
             seed=spec.seed,
+            worksteal_blocks=ws_blocks,
         )
     finally:
         mk_cuda.close()
-    return out, "CUDA GPU (meganuts V3-Scalar Megakernel)"
+    return out, "CUDA GPU (meganuts V4 FP64-TensorCore Megakernel)"
 
 
 def run_fit_from_spec(

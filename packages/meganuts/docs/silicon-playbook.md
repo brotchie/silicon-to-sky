@@ -1,6 +1,6 @@
 # Silicon Optimization Playbook for `meganuts`
 
-A concrete, silicon-verified field guide distilled from optimizing an `N = 6,061`, `D = 8`, `655 MB` 6D B-spline NUTS likelihood from **`40.4 ESS/s` → `3,766–3,818 ESS/s` (`93.3–94.6×`)** on an NVIDIA A100-80GB with **5/5 posterior equivalence gates passing**.
+A concrete, silicon-verified field guide distilled from optimizing a `655 MB` 6D B-spline NUTS likelihood from **`40.4 ESS/s` → `6,912–7,466 ESS/s` (`171×–185×`, `3.125s` for `21,600` draws)** on an NVIDIA A100-80GB with **5/5 posterior equivalence gates passing** and zero mathematical approximations.
 
 ---
 
@@ -25,12 +25,14 @@ Order your engineering work by **ROI × certainty**, testing each lever in isola
      - **Pass 1:** Sweep ONLY marked tiles with coalesced half-warps (`bitmap.for_each_active_tile`), contract the global axes once using 16-byte aligned `float4` loads (`P_BA` padded `9 → 12`), and write `(val, d/dg1, d/dg2, 0)` into a compact `float4` scratchpad (`655 MB → 1.44 MB`!). For small normalization tables (`<= 500 KB`, like `5D Z_pure` `10,404` cells = `332 KB`), pre-contract ALL cells in exact FP64 `double4`!
      - **Pass 2:** Run a sleek 1-thread-per-datum loop over the Morton-sorted catalog reading **one single coherent `float4`** per cell.
    - **Dual payoff:** Cuts table contractions **`17.2×`**, shrinks the working set into **L1/L2**, AND deletes the innermost nested loops from Pass 2 so register spills collapse **`132×`** (`2,124 B → 16 B`)!
-5. **Occupancy & Warmup Tuning (`+19%` raw step throughput):**
-   - Compile with both default (`255` regs → `1 blk/SM`, `~0` spills) and `-maxrregcount=128` (`2 blk/SM` = `16` warps/SM at `256` threads/block).
-   - On memory-bound kernels where concurrent blocks × active scratch exceeds L2 (`108 × 1.44 MB = 155 MB > 40 MB` A100 L2), **`2 blk/SM` (`128r`) beats `1 blk/SM` (`255r`) by `+19%`** because 16 warps/SM hide HBM/L2 miss latency cleanly.
-   - Keep `n_samples >= 100` per chain! Doubling chains while halving samples (`432ch × 50` vs `108ch × 200`) inflates warmup share from `16.7%` to `44.4%` (`1.5×` wasted compute).
-6. **Persistent SM Work-Stealing (`atomicAdd`):**
-   - When `n_chains > n_blocks` (e.g., `216` chains on `108` SMs), pass `d_next_chain` so fast blocks immediately steal remaining chains. Cut straggler ratio `max(cycles)/mean(cycles)` from `1.138×` → `1.061×`.
+5. **Pure-Register IEEE FP64 Tensor Cores (`mma.sync.aligned.m8n8k4.row.col.f64`) + Load Hoisting (`~1.44×` additional gain over V3-Scalar):**
+   - `clock64()` per-pass telemetry revealed Pass 1a (`~5,700` active tiles × `16` cells) accounted for **`46.2%`** of step wall time (`Pass 2` = `47.2%`, `Pass 0` = `4.0%`, `Pass 1b` = `2.1%`).
+   - Instead of `nvcuda::wmma` (which stages fragments through `__shared__` memory and regressed performance), use inline PTX `mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64` (`sm_80` / `sm_90`) directly in registers (`0 B` extra SMEM, `0` `__syncwarp()` barriers, bit-identical rounding to scalar FP64).
+   - **Crucial MLP rule:** Because `asm volatile("mma.sync...")` is a compiler instruction-scheduling barrier, **hoist all 8 `__ldg` float loads (`half = 0` and `half = 1`, `ks = 0..3`) BEFORE the first `mma.sync`** so all 8 global sector requests overlap in flight (`MLP = 8×`).
+   - Pair with uncapped registers (`maxrregcount=None`, `108ch × 200` on `108` A100 SMs): eliminating `936 B/thread` of register spills stops `479 KB/SM` of local-memory stack traffic from thrashing the `128 KB/SM` L1 cache and halves duplicate 40-step warmups (`4.514s → 3.125s`, `6,912 ESS/s`).
+6. **Persistent SM Work-Stealing (`atomicAdd`) & Host SoA Precomputation:**
+   - Precompute parameter-independent transcendentals (such as `log10(0.65 * a_N)` and `log10(s_AU) - 3`) once on the host in **pure Structure-of-Arrays (SoA)** (`100%` 8-byte warp coalescing, `0` runtime `log10` calls).
+   - When `n_chains > n_blocks` (e.g., `216` chains across `108` uncapped-register blocks), pass `d_next_chain` so fast blocks immediately steal remaining chains (`straggler_ratio ~ 1.06–1.08×`).
 
 ---
 
@@ -42,4 +44,9 @@ Order your engineering work by **ROI × certainty**, testing each lever in isola
 | **`__ldg(scratch + idx)` on same-kernel writes** | Silent stale reads / Gate 1 failure | `__ldg()` reads through the non-coherent texture cache. Use plain global loads `scratch[idx]` after `__syncthreads()`. |
 | **`__shfl_xor_sync(0xffffffffU, ...)` in half-warp loops** | Deadlock on Volta/Ampere/Ada when `N % num_halfwarps` is odd | Sibling half-warps exit on different iterations. Always pass `meganuts::half_warp_mask(tid)`. |
 | **Unpadded odd inner axis (`P_BA = 9`)** | `4×` extra load instructions | Pad `9 → 12` floats (`3 × float4`) to unlock 128-bit `LDG.E.128` loads (`meganuts::load_4_aligned_ro`). |
-| **Too many short chains (`432ch × 50`)** | `1.5×` slower wall time | `432 × 40 = 17,280` wasted warmup steps vs `108 × 40 = 4,320`. Match chains to `1–2×` SM count and take `100–250` samples/chain. |
+| **Too many short chains (`432ch × 50`)** | `1.5×` slower wall time | `432 × 40 = 17,280` wasted warmup steps vs `108 × 40 = 4,320`. Match chains to `1×` SM count (`108ch × 200`) when register spills drop to `~0`. |
+| **`nvcuda::wmma` SMEM staging or un-hoisted `asm volatile` loads** | `0.74×` regression (`4.51s → 6.12s`) | `wmma` forces SMEM round-trips + `__syncwarp()`; placing `__ldg` inside an `asm volatile("mma.sync...")` loop serializes DRAM latency (`MLP = 1`). Use pure-register PTX `mma.sync` and hoist all 8 loads ahead of the inline PTX block. |
+| **Cross-SM multi-block cooperative chain crews (`K = 4..24`)** | `0.50–0.74×` regression (`4.51s → 6.12–8.93s`) | Even with GPU-scope `acquire/release` L1 coherence and `2.2 MB` L2-pinned scratch, `~15,000–34,000` sequential cross-SM barriers + `max-of-K` Morton-chunk cache-miss stragglers cost more than zero-barrier `1 block = 1 chain`. |
+| **Static `30 MB` `cudaLimitPersistingL2CacheSize` carveout on `108–216` blocks** | `0.76×` regression (`3.75s → 4.93s`) | Carving `30 MB` out of A100's `40 MB` L2 for a static table prefix starves the remaining dynamic L2 pool across `108–216` concurrent chains. Leave dynamic L2 uncarved. |
+| **Forcing FP32 Pass-2 FMAs or `#pragma unroll 1` on `GA100` (A100)** | `0.89×` (FP32) / `0.72×` (`unroll 1`) | On `GA100`, unrolled IEEE `FP64` `DFMA` dual-issues on the dedicated FP64 pipe in the shadow of FP32/INT32 address arithmetic (`3.75s` FP64 vs `4.21s` FP32) with `100×` tighter `ΔLL`; `#pragma unroll 1` on inner stencil axes slashes load `MLP`. |
+| **Array-of-Structures (`double4` AoS) for per-datum inputs** | `0.94×` regression (`4.51s → 4.80s`) | Striding `32 B` per thread splits 32-lane warp loads across `1,024 B` of cache sectors and fetches unused fields in Pass 0. Keep per-datum arrays in pure Structure-of-Arrays (SoA). |

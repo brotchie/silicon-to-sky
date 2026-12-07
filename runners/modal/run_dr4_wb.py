@@ -102,7 +102,7 @@ def _estimate_suite_cost_usd(specs: list[dict[str, Any]], gpu: str) -> tuple[flo
     sec = 45.0
     for s in specs:
         if s["sampler"] == "cuda-megakernel":
-            sec += 5.74 if gpu.startswith("A100") else 18.0
+            sec += 3.20 if gpu.startswith("A100") else 14.0
         elif s.get("likelihood") == "exact3d_qr":
             sec += 35.0
         else:
@@ -202,9 +202,9 @@ def main(
     only: str = "",
     bundle_dir: str = "",
     gpu: str = "A100-80GB",
-    n_chains: int = 216,
+    n_chains: int = 108,
     n_warmup: int = 40,
-    n_samples: int = 100,
+    n_samples: int = 200,
     evidence: bool = False,
     max_budget_usd: float = 1.00,
     dry_run: bool = False,

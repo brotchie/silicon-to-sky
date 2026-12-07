@@ -10,7 +10,7 @@
 
 | Package | PyPI / Import | CLI | Purpose |
 |---|---|---|---|
-| [`packages/meganuts`](packages/meganuts/) | `meganuts` | `meganuts` | Domain-agnostic header-only persistent CUDA & C++17 megakernel NUTS engine (`93.3×` exact A100 speedup) + fail-closed 5-gate posterior equivalence verifier. |
+| [`packages/meganuts`](packages/meganuts/) | `meganuts` | `meganuts` | Domain-agnostic header-only persistent CUDA & C++17 megakernel NUTS engine (`171×–185×` exact A100 speedup via active-tile + pure-register FP64 Tensor Cores) + fail-closed 5-gate posterior equivalence verifier. |
 | [`packages/gaia-dr4-io`](packages/gaia-dr4-io/) | `gaia-dr4-io` | `dr4` | Three-tier ESA Gaia DR4 Parquet & epoch data store (`bundle`, live CDN77 `O(log N)` HTTP-Range, 4-level pruned `local-nas`) with exact `source_id >> 35` HEALPix routing. |
 | [`packages/gaia-dr4-epochs`](packages/gaia-dr4-epochs/) | `gaia-dr4-epochs` | — | Pure NumPy/SciPy raw AGIS along-scan 5p/7p WLS, Student-$t$ ($\nu=4$) outlier excess, scan-angle blending, and Schur-complement Fisher sensitivity kernels. |
 | [`packages/gaia-dr4-wb`](packages/gaia-dr4-wb/) | `gaia-dr4-wb` | `wb` | Gaia DR4 wide-binary gravity & orbital population inference: 3D dust, pluggable mass relations, $C^2$ 6D cubic B-spline likelihoods, `meganuts` megakernel backend, and deterministic synthesis. |

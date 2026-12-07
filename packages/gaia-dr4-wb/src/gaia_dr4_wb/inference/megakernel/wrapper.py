@@ -67,14 +67,21 @@ def morton_sort_wb_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
     zp5 = np.asarray(bundle["zp5_np"], dtype=np.float64)
     zp5_T = np.ascontiguousarray(np.transpose(zp5, (2, 3, 4, 0, 1)) if zp5.shape[0] == 11 else zp5, dtype=np.float64)
 
+    an_sorted = np.ascontiguousarray(np.asarray(bundle["an_np"][:n_real], dtype=np.float64)[perm])
+    sa_sorted = np.ascontiguousarray(sa[perm], dtype=np.float64)
+    log10_065_an = np.ascontiguousarray(np.log10(np.maximum(0.65 * an_sorted, 1e-30)), dtype=np.float64)
+    log_s_k = np.ascontiguousarray(np.log10(np.maximum(sa_sorted, 10.0)) - 3.0, dtype=np.float64)
+
     return {
         "n_real": n_real,
         "perm": perm,
         "vp": np.ascontiguousarray(vp[perm], dtype=np.float64),
         "vt": np.ascontiguousarray(vt[perm], dtype=np.float64),
         "si": np.ascontiguousarray(si[perm], dtype=np.float64),
-        "an": np.ascontiguousarray(np.asarray(bundle["an_np"][:n_real], dtype=np.float64)[perm]),
-        "sa": np.ascontiguousarray(sa[perm], dtype=np.float64),
+        "an": an_sorted,
+        "sa": sa_sorted,
+        "log10_065_an": log10_065_an,
+        "log_s_k": log_s_k,
         "pb": np.ascontiguousarray(np.asarray(bundle["pb_np"][:n_real], dtype=np.float64)[perm]),
         "cid": np.ascontiguousarray(np.asarray(bundle["cid_np"][:n_real], dtype=np.int32)[perm]),
         "pp6_pad12": pp6_pad12,
@@ -92,8 +99,8 @@ def compile_cpu_megakernel(out_so: Path | str | None = None) -> meganuts.BuildRe
 
 def compile_cuda_megakernel(
     out_so: Path | str | None = None,
-    gencodes: tuple[str, ...] = ("sm_80", "sm_89"),
-    maxrregcount: int | None = 128,
+    gencodes: tuple[str, ...] = ("sm_80", "sm_89", "sm_90"),
+    maxrregcount: int | None = None,
 ) -> meganuts.BuildResult:
     """Compile `wb_cuda.cu` against `meganuts` headers with `nvcc` and parse `ptxas` telemetry."""
     return meganuts.compile_cuda(
@@ -199,8 +206,8 @@ class WbCpuMegakernel:
             _ptr_f64(p["vp"]),
             _ptr_f64(p["vt"]),
             _ptr_f64(p["si"]),
-            _ptr_f64(p["an"]),
-            _ptr_f64(p["sa"]),
+            _ptr_f64(p["log10_065_an"]),
+            _ptr_f64(p["log_s_k"]),
             _ptr_f64(p["pb"]),
             _ptr_i32(p["cid"]),
             _ptr_f32(p["pp6_pad12"]),
@@ -245,8 +252,8 @@ class WbCpuMegakernel:
             _ptr_f64(p["vp"]),
             _ptr_f64(p["vt"]),
             _ptr_f64(p["si"]),
-            _ptr_f64(p["an"]),
-            _ptr_f64(p["sa"]),
+            _ptr_f64(p["log10_065_an"]),
+            _ptr_f64(p["log_s_k"]),
             _ptr_f64(p["pb"]),
             _ptr_i32(p["cid"]),
             _ptr_f32(p["pp6_pad12"]),
@@ -293,8 +300,8 @@ class WbCudaMegakernel:
             _ptr_f64(p["vp"]),
             _ptr_f64(p["vt"]),
             _ptr_f64(p["si"]),
-            _ptr_f64(p["an"]),
-            _ptr_f64(p["sa"]),
+            _ptr_f64(p["log10_065_an"]),
+            _ptr_f64(p["log_s_k"]),
             _ptr_f64(p["pb"]),
             _ptr_i32(p["cid"]),
             _ptr_f32(p["pp6_pad12"]),
@@ -382,9 +389,9 @@ class WbCudaMegakernel:
         self,
         u_map: np.ndarray,
         L_chol: np.ndarray,
-        n_chains: int = 216,
+        n_chains: int = 108,
         n_warmup: int = 40,
-        n_samples: int = 100,
+        n_samples: int = 200,
         eps0: float = 0.45,
         seed: int = 20261206,
         worksteal_blocks: int = 0,

@@ -11,7 +11,7 @@ struct WbCudaV3Context {
     GaiaWbV3Model dev_model;
     int max_scratch_blocks = 0;
 
-    DeviceBuffer<double> d_vp, d_vt, d_si, d_an, d_sa, d_pb;
+    DeviceBuffer<double> d_vp, d_vt, d_si, d_log10_065_an, d_log_s_k, d_pb;
     DeviceBuffer<int32_t> d_cid;
     DeviceBuffer<Vec4f> d_pp6_pad12;
     DeviceBuffer<double> d_zp5_T, d_pt_sym, d_zt_sym, d_surv_frac, d_g_lut;
@@ -27,8 +27,8 @@ void* wb_v3_cuda_ctx_create(
     const double* vp,
     const double* vt,
     const double* si,
-    const double* an,
-    const double* sa,
+    const double* log10_065_an,
+    const double* log_s_k,
     const double* pb,
     const int32_t* cid,
     const float* pp6_pad12,
@@ -48,8 +48,8 @@ void* wb_v3_cuda_ctx_create(
     bool ok = ctx->d_vp.upload(vp, n)
            && ctx->d_vt.upload(vt, n)
            && ctx->d_si.upload(si, n)
-           && ctx->d_an.upload(an, n)
-           && ctx->d_sa.upload(sa, n)
+           && ctx->d_log10_065_an.upload(log10_065_an, n)
+           && ctx->d_log_s_k.upload(log_s_k, n)
            && ctx->d_pb.upload(pb, n)
            && ctx->d_cid.upload(cid, n)
            && ctx->d_pp6_pad12.upload(reinterpret_cast<const Vec4f*>(pp6_pad12), pp6_pad12_floats / 4)
@@ -72,8 +72,8 @@ void* wb_v3_cuda_ctx_create(
     ctx->dev_model.vp_arr = ctx->d_vp.data();
     ctx->dev_model.vt_arr = ctx->d_vt.data();
     ctx->dev_model.si_arr = ctx->d_si.data();
-    ctx->dev_model.an_arr = ctx->d_an.data();
-    ctx->dev_model.sa_arr = ctx->d_sa.data();
+    ctx->dev_model.log10_065_an_arr = ctx->d_log10_065_an.data();
+    ctx->dev_model.log_s_k_arr = ctx->d_log_s_k.data();
     ctx->dev_model.pb_arr = ctx->d_pb.data();
     ctx->dev_model.cid_arr = ctx->d_cid.data();
     ctx->dev_model.pp6_pad12_f4 = ctx->d_pp6_pad12.data();

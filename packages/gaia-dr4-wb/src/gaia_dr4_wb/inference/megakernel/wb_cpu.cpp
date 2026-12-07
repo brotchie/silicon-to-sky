@@ -18,8 +18,8 @@ void wb_v3_eval_batch_cpu(
     const double* vp,
     const double* vt,
     const double* si,
-    const double* an,
-    const double* sa,
+    const double* log10_065_an,
+    const double* log_s_k,
     const double* pb,
     const int32_t* cid,
     const float* pp6_pad12,
@@ -38,8 +38,8 @@ void wb_v3_eval_batch_cpu(
     model.vp_arr = vp;
     model.vt_arr = vt;
     model.si_arr = si;
-    model.an_arr = an;
-    model.sa_arr = sa;
+    model.log10_065_an_arr = log10_065_an;
+    model.log_s_k_arr = log_s_k;
     model.pb_arr = pb;
     model.cid_arr = cid;
     model.pp6_pad12_f4 = reinterpret_cast<const Vec4f*>(pp6_pad12);
@@ -67,8 +67,8 @@ void wb_v3_run_nuts_cpu(
     const double* vp,
     const double* vt,
     const double* si,
-    const double* an,
-    const double* sa,
+    const double* log10_065_an,
+    const double* log_s_k,
     const double* pb,
     const int32_t* cid,
     const float* pp6_pad12,
@@ -88,8 +88,8 @@ void wb_v3_run_nuts_cpu(
     model.vp_arr = vp;
     model.vt_arr = vt;
     model.si_arr = si;
-    model.an_arr = an;
-    model.sa_arr = sa;
+    model.log10_065_an_arr = log10_065_an;
+    model.log_s_k_arr = log_s_k;
     model.pb_arr = pb;
     model.cid_arr = cid;
     model.pp6_pad12_f4 = reinterpret_cast<const Vec4f*>(pp6_pad12);

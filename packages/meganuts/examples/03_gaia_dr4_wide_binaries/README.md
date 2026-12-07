@@ -1,4 +1,4 @@
-# Flagship Example 03: Gaia DR4 Wide-Binary 6D B-Spline Megakernel (`93.3×` on A100)
+# Flagship Example 03: Gaia DR4 Wide-Binary 6D B-Spline Megakernel (`171×–185×` on A100)
 
 This flagship astrophysics model (`N = 6,061` Gaia DR4 wide binaries, `D = 8` parameters, `655 MB` 6D cubic B-spline likelihood + `5D` selection normalization `Z_pure` + `2D` symmetric triple mixture) is the real-world workload that motivated `meganuts`.
 
@@ -12,11 +12,11 @@ This flagship astrophysics model (`N = 6,061` Gaia DR4 wide binaries, `D = 8` pa
 | **3. + Persistent CUDA Megakernel** | `meganuts::nuts_megakernel` (`V0`) | `216ch × 100` (`21.6k`) | `46.13s` | `468.2` | `1.90×` | `11.6×` |
 | **4. + 4D Cell-Morton Pair Sort** | `meganuts.cell_morton_perm` (`1 ms`) | `216ch × 100` (`21.6k`) | `34.57s` | `624.8` | `1.33×` | `15.5×` |
 | **5. + Active-Tile 6D & FP64 `Z` Pre-Contract** | `meganuts::ActiveTileBitmap<103428>` (`5.4%` active → `1.44 MB` L1/L2, `16 B` spill) | `108ch × 200` (`21.6k`) | `5.94s` | `3,636.7` | **`5.82×`** | **`90.1×`** |
-| **6. + 2 blk/SM Occupancy Tuning** | `-maxrregcount=128` (`16` warps/SM) | `216ch × 100` (`21.6k`) | **`5.74s`** | **`3,765.8`** | `1.04×` | **`93.3×`** |
+| **6. + 2 blk/SM Occupancy Tuning (`V3`)** | `-maxrregcount=128` (`16` warps/SM, `N=6,061`) | `216ch × 100` (`21.6k`) | `5.74s` (`4.51s` strict-clean) | `3,765.8` (`4,785.0`) | `1.04×` | `93.3×` (`118.4×`) |
+| **7. + Pure-Register FP64 Tensor Cores (`V4`)** | Hoisted-8 `mma.sync.m8n8k4.f64` + SoA Host `log10` + Zero-Spill `255r` | `108ch × 200` (`21.6k`) | **`3.125s`** | **`6,911.6`** | **`1.44×`** | **`171.1×`** |
 
-- **Peak throughput:** `3,818.1 ESS/s` (**`94.6×`**) at `108ch × 250` (`7.07s`, `27,000` exact draws, `5/5` gates PASS).
-- **Live 65-fit paper suite:** `3.67s/fit` (**`3.97 min` total, `$0.195`** vs. `$6.32` baseline).
-- **Equivalence audit:** Gate 1 `|ΔLL| = 6.65e-6 < 1e-5` vs. JAX FP64, `max_rhat = 1.00000`, `0` divergences, `C2ST AUC = 0.5072`.
+- **Peak throughput:** **`7,465.7 ESS/s` (`184.8×` vs. NumPyro)** at `108ch × 300` (`4.340s`, `32,400` exact draws, `5/5` gates PASS; `7,725 ESS/s` / `191.2×` at `95,040` draws in `12.30s`).
+- **Equivalence audit (`V4` vs. JAX FP64 & `95k` Gold Ref):** Gate 1 `max|ΔLL| = 2.73e-6 < 1e-5`, `max_rel_dG = 1.01e-6`, `max_rhat = 1.0000`, `0` divergences, `max|ΔR_ij| = 0.0179 < 0.025`, `C2ST AUC = 0.5009`.
 - **Full production kernel source:** See [`packages/gaia-dr4-wb/src/gaia_dr4_wb/inference/megakernel/wb_model.cuh`](../../../gaia-dr4-wb/src/gaia_dr4_wb/inference/megakernel/wb_model.cuh) and [`wb_cuda.cu`](../../../gaia-dr4-wb/src/gaia_dr4_wb/inference/megakernel/wb_cuda.cu).
 
 ## How the 3-Pass Active-Tile Pattern Maps onto `meganuts`

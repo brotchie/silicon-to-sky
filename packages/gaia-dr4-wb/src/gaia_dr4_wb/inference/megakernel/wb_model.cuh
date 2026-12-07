@@ -2,18 +2,21 @@
 // Gaia DR4 Wide-Binary v1.1 Exact 6D B-Spline + 5D Z_pure + 2D Symmetric Triple Model
 // built directly on top of `<meganuts/meganuts.cuh>`.
 //
-// Implements the silicon-proven V3-Scalar Active-Tile Pre-Contraction architecture:
-//   - Host sorts pairs in 4D Cell-Morton order via `meganuts.cell_morton_perm` (< 1 ms CPU)
+// Implements the silicon-proven V4 Active-Tile + Pure-Register FP64 Tensor-Core architecture:
+//   - Host sorts pairs in 4D Cell-Morton order via `meganuts.cell_morton_perm` (< 1 ms CPU),
+//     precomputes `log10(0.65 * a_N)` and `log10(s_AU) - 3` in pure SoA (`0` runtime `log10`),
 //     and pads the innermost `P_BA` axis 9 -> 12 floats (3 x float4 = 16-byte aligned).
 //   - `prepare_step` (Pass 0 + Pass 1):
 //       * Clears `meganuts::ActiveTileBitmap<103428>` (12.9 KB SMEM).
-//       * Pass 0: marks only the ~5.4% active 4x4 (vp, vt) tiles touched by real binaries.
-//       * Pass 1b: pre-contracts all 10,404 cells of 5D `Z_pure` into exact FP64 `double4` (332 KB).
-//       * Pass 1a: sweeps marked tiles cooperatively and contracts `(be, ba)` once into `float4`
-//         `scratch_q4` (1.44 MB active working set).
+//       * Pass 0: marks only the ~5.5% active 4x4 (vp, vt) tiles touched by real binaries.
+//       * Pass 1b: pre-contracts all 10,404 cells of 5D `Z_pure` into exact FP64 `double4` (333 KB).
+//       * Pass 1a: on Ampere/Hopper (`sm_80` / `sm_90`), contracts active 4x4 tiles directly in
+//         registers on IEEE FP64 Tensor Cores (`mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64`)
+//         with all 8 read-only loads hoisted ahead of `mma.sync` (`MLP = 8x`, `0 B` extra SMEM),
+//         falling back cleanly to coalesced scalar FP64 on `sm_89` (L4) and C++17 CPU.
 //   - `eval_datum` (Pass 2):
-//       * 1 thread per Morton-sorted binary evaluates a sleek 4D loop reading 1 coherent `float4`
-//         per cell (`16 B` spills, `5.74s` / `3,766 ESS/s` / `93.3x` on A100-80GB).
+//       * 1 thread per Morton-sorted binary evaluates a pipelined 4D FP64 B-spline stencil reading
+//         1 coherent `float4` per cell from `scratch_q4`.
 
 #include <meganuts/meganuts.cuh>
 
@@ -197,12 +200,12 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
     double total_prior_log_norm;
     double sfrac_mean;
 
-    // Morton-sorted per-binary arrays [n_data]
+    // Morton-sorted Structure-of-Arrays per-binary inputs [n_data]
     const double* vp_arr;
     const double* vt_arr;
     const double* si_arr;
-    const double* an_arr;
-    const double* sa_arr;
+    const double* log10_065_an_arr;  // Host-precomputed log10(max(0.65 * a_N, 1e-30))
+    const double* log_s_k_arr;       // Host-precomputed log10(max(s_AU, 10.0)) - 3.0
     const double* pb_arr;
     const int32_t* cid_arr;
 
@@ -229,12 +232,12 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
 #endif
 
         const GlobalScalarWeights& gw = sh.gw;
-        const double ag = gw.th[0], ae0 = gw.th[1], aes = gw.th[2];
-        const double m_fac = gw.m_fac, v_m_fac = gw.v_m_fac;
+        const double ag = gw.th[0], ae0 = gw.th[1], aes = gw.th[2], dm = gw.th[4];
+        const double v_m_fac = gw.v_m_fac;
         const int be0 = gw.ibe - 1;
         const int ba0 = gw.iba - 1;
 
-        // Pass 0: Mark active 4x4 (ip, it) tiles touched by all binaries' 4x4x4x4 stencils
+        // Pass 0: Mark active 4x4 (ip, it) tiles touched by all binaries' 4x4x4x4 stencils (`0` runtime log10!)
         auto idx_p2 = [](double x, double x0, double dx, int nk) -> int {
             double raw = (x - x0) / dx;
             double hi = static_cast<double>(nk - 1) - 1e-7;
@@ -243,9 +246,9 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
         };
 
         for (int i = tid; i < n_data; i += nthreads) {
-            double a_eff = 0.65 * MEGANUTS_LDG(an_arr + i) * m_fac;
+            double log_an_raw = MEGANUTS_LDG(log10_065_an_arr + i) + dm;
             double g_q, dg;
-            qumond_lut_eval(log10(a_eff > 1e-15 ? a_eff : 1e-15), g_lut, g_q, dg);
+            qumond_lut_eval(log_an_raw > -15.0 ? log_an_raw : -15.0, g_lut, g_q, dg);
             double g_eff = 1.0 + ag * (g_q - 1.0);
             double v_sc = sqrt(g_eff > 0.25 ? g_eff : 0.25) * v_m_fac;
             double inv_vs = 1.0 / (v_sc > 0.25 ? v_sc : 0.25);
@@ -254,8 +257,7 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
             double u_perp = MEGANUTS_LDG(vt_arr + i) * inv_vs;
             double sig_r = MEGANUTS_LDG(si_arr + i) * inv_vs;
             double lsig = log(sig_r > 1e-4 ? sig_r : 1e-4);
-            double sa = MEGANUTS_LDG(sa_arr + i);
-            double ae_i = ae0 + aes * (log10(sa > 10.0 ? sa : 10.0) - 3.0);
+            double ae_i = ae0 + aes * MEGANUTS_LDG(log_s_k_arr + i);
 
             int ia  = idx_p2(ae_i, AE0_PURE, DAE_PURE, N_AE_PURE);
             int isg = idx_p2(lsig, LSIG0_PURE, DLSIG_PURE, N_SIG_PURE);
@@ -298,7 +300,81 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
         __syncthreads();
 #endif
 
-        // Pass 1a: Pre-contract ONLY marked 4x4 tiles of pp6_pad12 into scratch_q4
+        // Pass 1a: Pre-contract ONLY marked 4x4 tiles of pp6_pad12 into scratch_q4.
+        // On Ampere A100 (`sm_80`) and Hopper H100 (`sm_90`), execute pure-register IEEE FP64 Tensor-Core
+        // `mma.sync.aligned.m8n8k4.row.col.f64` with all 8 `__ldg` loads hoisted ahead of `mma.sync` (`MLP = 8x`,
+        // `0 B` extra shared memory, `0` warp barriers, bit-identical float32 rounding to scalar FP64!).
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 900)
+        {
+            const int warp_id = tid >> 5;
+            const int num_warps = nthreads >> 5;
+            const int lane_id = tid & 31;
+            const int grp = lane_id >> 2;  // 0..7 (cell within 8-cell half-tile for A/D; output col for B)
+            const int sub = lane_id & 3;   // 0..3 (ob index for A/B; output pair for D)
+
+            const double b_frag0 = (grp < 3) ? gw.W16x3[0 * 4 + sub][grp] : 0.0;
+            const double b_frag1 = (grp < 3) ? gw.W16x3[1 * 4 + sub][grp] : 0.0;
+            const double b_frag2 = (grp < 3) ? gw.W16x3[2 * 4 + sub][grp] : 0.0;
+            const double b_frag3 = (grp < 3) ? gw.W16x3[3 * 4 + sub][grp] : 0.0;
+
+            sh.tile_bits.for_each_active_tile(warp_id, num_warps, [&](int tile_id) {
+                int tt = tile_id % NT_V;
+                int tmp = tile_id / NT_V;
+                int tp = tmp % NT_V;
+                tmp /= NT_V;
+                int s_idx = tmp % P_SIG;
+                int a_idx = tmp / P_SIG;
+
+                const size_t as_base = (static_cast<size_t>(a_idx) * P_SIG + s_idx) * P_V;
+                const int dp0 = grp >> 2, dt0 = grp & 3;
+                const int dp1 = (8 + grp) >> 2, dt1 = (8 + grp) & 3;
+                const size_t cid0 = (as_base + (tp << 2) + dp0) * P_V + (tt << 2) + dt0;
+                const size_t cid1 = (as_base + (tp << 2) + dp1) * P_V + (tt << 2) + dt1;
+
+                const float* f_ptr0 = reinterpret_cast<const float*>(pp6_pad12_f4 + cid0 * (P_BE * 3)) + be0 * 12 + ba0 + sub;
+                const float* f_ptr1 = reinterpret_cast<const float*>(pp6_pad12_f4 + cid1 * (P_BE * 3)) + be0 * 12 + ba0 + sub;
+
+                // Issue all 8 coalesced 16B-sector loads ahead of `mma.sync` scheduling barriers (`MLP = 8x`)
+                float h0_k0 = __ldg(f_ptr0 + 0 * 12);
+                float h0_k1 = __ldg(f_ptr0 + 1 * 12);
+                float h0_k2 = __ldg(f_ptr0 + 2 * 12);
+                float h0_k3 = __ldg(f_ptr0 + 3 * 12);
+                float h1_k0 = __ldg(f_ptr1 + 0 * 12);
+                float h1_k1 = __ldg(f_ptr1 + 1 * 12);
+                float h1_k2 = __ldg(f_ptr1 + 2 * 12);
+                float h1_k3 = __ldg(f_ptr1 + 3 * 12);
+
+                double d0_0 = 0.0, d0_1 = 0.0;
+                double a0 = static_cast<double>(h0_k0);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d0_0), "+d"(d0_1) : "d"(a0), "d"(b_frag0));
+                a0 = static_cast<double>(h0_k1);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d0_0), "+d"(d0_1) : "d"(a0), "d"(b_frag1));
+                a0 = static_cast<double>(h0_k2);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d0_0), "+d"(d0_1) : "d"(a0), "d"(b_frag2));
+                a0 = static_cast<double>(h0_k3);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d0_0), "+d"(d0_1) : "d"(a0), "d"(b_frag3));
+
+                double d1_0 = 0.0, d1_1 = 0.0;
+                double a1 = static_cast<double>(h1_k0);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d1_0), "+d"(d1_1) : "d"(a1), "d"(b_frag0));
+                a1 = static_cast<double>(h1_k1);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d1_0), "+d"(d1_1) : "d"(a1), "d"(b_frag1));
+                a1 = static_cast<double>(h1_k2);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d1_0), "+d"(d1_1) : "d"(a1), "d"(b_frag2));
+                a1 = static_cast<double>(h1_k3);
+                asm volatile("mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64 {%0,%1},{%2},{%3},{%0,%1};" : "+d"(d1_0), "+d"(d1_1) : "d"(a1), "d"(b_frag3));
+
+                float qbe0 = __shfl_sync(0xffffffffU, static_cast<float>(d0_0), (grp << 2) | 1);
+                float qbe1 = __shfl_sync(0xffffffffU, static_cast<float>(d1_0), (grp << 2) | 1);
+                if (sub == 0) {
+                    sc->scratch_q4[cid0] = make_vec4f(static_cast<float>(d0_0), static_cast<float>(d0_1), qbe0, 0.0f);
+                    sc->scratch_q4[cid1] = make_vec4f(static_cast<float>(d1_0), static_cast<float>(d1_1), qbe1, 0.0f);
+                }
+            });
+            return;
+        }
+#endif
+
         auto contract_cell = [&](int a_idx, int s_idx, int p_idx, int t_idx) {
             size_t cell_id = ((static_cast<size_t>(a_idx) * P_SIG + s_idx) * P_V + p_idx) * P_V + t_idx;
             const Vec4f* cell4 = pp6_pad12_f4 + cell_id * (P_BE * 3);
@@ -358,18 +434,19 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
         double& ll_acc, double g_u_acc[DIM]
     ) const {
         const GlobalScalarWeights& gw = sh.gw;
-        const double ag = gw.th[0], ae0 = gw.th[1], aes = gw.th[2], ftr = gw.th[5], fbg = gw.th[6];
+        const double ag = gw.th[0], ae0 = gw.th[1], aes = gw.th[2], dm = gw.th[4], ftr = gw.th[5], fbg = gw.th[6];
         const double vp = MEGANUTS_LDG(vp_arr + i);
         const double vt = MEGANUTS_LDG(vt_arr + i);
         const double si = MEGANUTS_LDG(si_arr + i);
-        const double an = MEGANUTS_LDG(an_arr + i);
-        const double sa = MEGANUTS_LDG(sa_arr + i);
+        const double log10_065_an = MEGANUTS_LDG(log10_065_an_arr + i);
+        const double log_s_k = MEGANUTS_LDG(log_s_k_arr + i);
         const double pb = MEGANUTS_LDG(pb_arr + i);
         const int cid = MEGANUTS_LDG(cid_arr + i);
 
-        double a_eff = 0.65 * an * gw.m_fac;
+        const double log_an_raw = log10_065_an + dm;
+        const bool a_pos = (log_an_raw > -15.0);
         double g_q, dg_dlogan;
-        qumond_lut_eval(log10(a_eff > 1e-15 ? a_eff : 1e-15), g_lut, g_q, dg_dlogan);
+        qumond_lut_eval(a_pos ? log_an_raw : -15.0, g_lut, g_q, dg_dlogan);
         double g_eff_raw = 1.0 + ag * (g_q - 1.0);
         double g_eff = g_eff_raw > 0.25 ? g_eff_raw : 0.25;
         double boost = sqrt(g_eff);
@@ -380,8 +457,8 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
         if (v_sc_raw > 0.25) {
             double dboost_dgeff = (g_eff_raw > 0.25) ? (0.5 / boost) : 0.0;
             dvsc_dag = gw.v_m_fac * dboost_dgeff * (g_q - 1.0);
-            double dgeff_ddm = (a_eff > 1e-15) ? (ag * dg_dlogan) : 0.0;
-            dvsc_ddm = dboost_dgeff * dgeff_ddm * gw.v_m_fac + boost * (0.5 * log(10.0) * gw.v_m_fac);
+            double dgeff_ddm = a_pos ? (ag * dg_dlogan) : 0.0;
+            dvsc_ddm = dboost_dgeff * dgeff_ddm * gw.v_m_fac + boost * (0.5 * 2.3025850929940459 * gw.v_m_fac);
         }
 
         double inv_vs = 1.0 / v_scale;
@@ -390,7 +467,6 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
         double sig_ratio = si * inv_vs;
         double log_sig_u = log(sig_ratio > 1e-4 ? sig_ratio : 1e-4);
         double u_max = VT_MAX * inv_vs;
-        double log_s_k = log10(sa > 10.0 ? sa : 10.0) - 3.0;
         double ae_i = ae0 + aes * log_s_k;
 
         int ia, isg, ip, it;
