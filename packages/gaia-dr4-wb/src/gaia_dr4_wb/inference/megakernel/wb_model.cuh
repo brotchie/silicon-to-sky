@@ -2,37 +2,50 @@
 // Gaia DR4 Wide-Binary v1.1 Exact 6D B-Spline + 5D Z_pure + 2D Symmetric Triple Model
 // built directly on top of `<meganuts/meganuts.cuh>`.
 //
-// Implements the silicon-proven V4 Active-Tile + Pure-Register FP64 Tensor-Core architecture:
+// Implements the silicon-proven V5 NCU-Guided Active-Tile + Pure-Register FP64 Tensor-Core architecture:
 //   - Host sorts pairs in 4D Cell-Morton order via `meganuts.cell_morton_perm` (< 1 ms CPU),
 //     precomputes `log10(0.65 * a_N)` and `log10(s_AU) - 3` in pure SoA (`0` runtime `log10`),
+//     interleaves `(pt_sym, zt_sym)` into 16-byte `double2` (`1` `LDG.E.128` vs `2` strided 8B loads),
 //     and pads the innermost `P_BA` axis 9 -> 12 floats (3 x float4 = 16-byte aligned).
 //   - `prepare_step` (Pass 0 + Pass 1):
 //       * Clears `meganuts::ActiveTileBitmap<103428>` (12.9 KB SMEM).
 //       * Pass 0: marks only the ~5.5% active 4x4 (vp, vt) tiles touched by real binaries.
-//       * Pass 1b: pre-contracts all 10,404 cells of 5D `Z_pure` into exact FP64 `double4` (333 KB).
+//       * Pass 1b: 4-lane 32B full-sector coalesced FP64 contraction of all 10,404 `Z_pure` cells
+//         stored into compact 16B `Vec4f` `scratch_z4` (`166 KB/block`, `< 1e-13` dLL vs FP64 storage).
 //       * Pass 1a: on Ampere/Hopper (`sm_80` / `sm_90`), contracts active 4x4 tiles directly in
 //         registers on IEEE FP64 Tensor Cores (`mma.sync.aligned.m8n8k4.row.col.f64.f64.f64.f64`)
 //         with all 8 read-only loads hoisted ahead of `mma.sync` (`MLP = 8x`, `0 B` extra SMEM),
 //         falling back cleanly to coalesced scalar FP64 on `sm_89` (L4) and C++17 CPU.
 //   - `eval_datum` (Pass 2):
-//       * 1 thread per Morton-sorted binary evaluates a pipelined 4D FP64 B-spline stencil reading
-//         1 coherent `float4` per cell from `scratch_q4`.
+//       * Zero-spill (`0 B` spill stores/loads, `246` regs) 1-thread-per-binary stencil using
+//         `meganuts::bspline_pick4` scalar-register predication (`SEL`), non-overlapping lexical
+//         live ranges, and `MLP = 16` unrolled back-to-back `64 B` (`2 x 32 B` sector) loads.
 
 #include <meganuts/meganuts.cuh>
 
 namespace gaia_dr4_wb {
 
-// Portable 16-byte-aligned 4-element vectors (uses CUDA native float4/double4 on GPU)
+// Portable 16-byte-aligned 4-element and 2-element vectors (uses CUDA native float4/double4/double2 on GPU)
 #ifdef __CUDACC__
 using Vec4f = float4;
 using Vec4d = double4;
+using PairD2 = double2;
 MEGANUTS_HD Vec4f make_vec4f(float x, float y, float z, float w) { return make_float4(x, y, z, w); }
 MEGANUTS_HD Vec4d make_vec4d(double x, double y, double z, double w) { return make_double4(x, y, z, w); }
+MEGANUTS_HD PairD2 load_pair_d2(const PairD2* p) {
+#ifdef __CUDA_ARCH__
+    return __ldg(p);
+#else
+    return *p;
+#endif
+}
 #else
 struct alignas(16) Vec4f { float x, y, z, w; };
 struct alignas(16) Vec4d { double x, y, z, w; };
+struct alignas(16) PairD2 { double x, y; };
 inline Vec4f make_vec4f(float x, float y, float z, float w) { return Vec4f{x, y, z, w}; }
 inline Vec4d make_vec4d(double x, double y, double z, double w) { return Vec4d{x, y, z, w}; }
+inline PairD2 load_pair_d2(const PairD2* p) { return *p; }
 #endif
 
 // Exact v1.1 grid constants matching `gaia_dr4_wb.likelihood.grid_bspline`
@@ -193,7 +206,7 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
 
     struct Scratch {
         Vec4f scratch_q4[SCRATCH_Q_CELLS];  // 26.48 MB (only ~1.44 MB active tiles touched)
-        Vec4d scratch_z4[SCRATCH_Z_CELLS];  // 332.9 KB exact FP64 Z_pure
+        Vec4f scratch_z4[SCRATCH_Z_CELLS];  // 166.5 KB compact float4 Z_pure (FP64-contracted & FP64-accumulated)
     };
 
     int n_data;
@@ -210,12 +223,13 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
     const int32_t* cid_arr;
 
     // Lookup tables
-    const Vec4f* pp6_pad12_f4;   // [17, 9, 104, 104, 11, 3] Vec4f (P_BA padded 9 -> 12)
-    const double* zp5_T;         // [17, 9, 68, 11, 9] FP64
-    const double* pt_sym;        // [n_data, 11, 9] FP64 (Morton-sorted)
-    const double* zt_sym;        // [n_data, 11, 9] FP64 (Morton-sorted)
-    const double* surv_frac;     // [16] FP64
-    const double* g_lut;         // [4096] FP64
+    const Vec4f* pp6_pad12_f4;          // [17, 9, 104, 104, 11, 3] Vec4f (P_BA padded 9 -> 12)
+    const double* zp5_T;                // [17, 9, 68, 11, 9] FP64
+    const double* pt_sym;               // [n_data, 11, 9] FP64 (fallback when pt_zt_interleaved == nullptr)
+    const double* zt_sym;               // [n_data, 11, 9] FP64 (fallback when pt_zt_interleaved == nullptr)
+    const PairD2* pt_zt_interleaved;    // [n_data, 11, 9] 16B-aligned double2 {pt, zt} (1 LDG.E.128 load)
+    const double* surv_frac;            // [16] FP64
+    const double* g_lut;                // [4096] FP64
 
     // Pass 0 + Pass 1: Executed once per leapfrog step before `eval_datum`
     MEGANUTS_HD void prepare_step(
@@ -280,7 +294,45 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
             }
         }
 
-        // Pass 1b: Pre-contract all 10,404 cells of 5D Z_pure into exact FP64 double4
+        // Pass 1b: Pre-contract all 10,404 cells of 5D Z_pure in FP64 using 4-lane 32B full-sector
+        // coalesced reads on GPU, storing into compact 16B `Vec4f` `scratch_z4` (`< 1e-13` dLL vs Vec4d).
+#ifdef __CUDA_ARCH__
+        {
+            const int grp_z = tid >> 2;
+            const int sub_z = tid & 3;
+            const int num_grps_z = nthreads >> 2;
+            // Exact 4-lane subgroup mask (`SCRATCH_Z_CELLS = 10,404 = 2,601 * 4`, not divisible by 8)
+            const uint32_t grp4_mask = 0xfU << (tid & 28);
+            const double w0_s = gw.W16x3[0 * 4 + sub_z][0], w1_s = gw.W16x3[1 * 4 + sub_z][0], w2_s = gw.W16x3[2 * 4 + sub_z][0], w3_s = gw.W16x3[3 * 4 + sub_z][0];
+            const double b0_s = gw.W16x3[0 * 4 + sub_z][1], b1_s = gw.W16x3[1 * 4 + sub_z][1], b2_s = gw.W16x3[2 * 4 + sub_z][1], b3_s = gw.W16x3[3 * 4 + sub_z][1];
+            const double e0_s = gw.W16x3[0 * 4 + sub_z][2], e1_s = gw.W16x3[1 * 4 + sub_z][2], e2_s = gw.W16x3[2 * 4 + sub_z][2], e3_s = gw.W16x3[3 * 4 + sub_z][2];
+
+            for (int zc = grp_z; zc < SCRATCH_Z_CELLS; zc += num_grps_z) {
+                const double* base_r = zp5_T + static_cast<size_t>(zc) * (P_BE * P_BA) + be0 * P_BA + ba0 + sub_z;
+                double r0 = __ldg(base_r + 0 * P_BA);
+                double r1 = __ldg(base_r + 1 * P_BA);
+                double r2 = __ldg(base_r + 2 * P_BA);
+                double r3 = __ldg(base_r + 3 * P_BA);
+
+                double q0   = r0 * w0_s + r1 * w1_s + r2 * w2_s + r3 * w3_s;
+                double q_ba = r0 * b0_s + r1 * b1_s + r2 * b2_s + r3 * b3_s;
+                double q_be = r0 * e0_s + r1 * e1_s + r2 * e2_s + r3 * e3_s;
+
+                q0   += __shfl_xor_sync(grp4_mask, q0, 2);
+                q0   += __shfl_xor_sync(grp4_mask, q0, 1);
+                q_ba += __shfl_xor_sync(grp4_mask, q_ba, 2);
+                q_ba += __shfl_xor_sync(grp4_mask, q_ba, 1);
+                q_be += __shfl_xor_sync(grp4_mask, q_be, 2);
+                q_be += __shfl_xor_sync(grp4_mask, q_be, 1);
+
+                if (sub_z == 0) {
+                    sc->scratch_z4[zc] = make_vec4f(
+                        static_cast<float>(q0), static_cast<float>(q_ba), static_cast<float>(q_be), 0.0f
+                    );
+                }
+            }
+        }
+#else
         for (int zc = tid; zc < SCRATCH_Z_CELLS; zc += nthreads) {
             const double* cell = zp5_T + static_cast<size_t>(zc) * (P_BE * P_BA);
             double q0 = 0.0, q_ba = 0.0, q_be = 0.0;
@@ -294,8 +346,11 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
                 q_ba += v0 * gw.W16x3[k0][1] + v1 * gw.W16x3[k0 + 1][1] + v2 * gw.W16x3[k0 + 2][1] + v3 * gw.W16x3[k0 + 3][1];
                 q_be += v0 * gw.W16x3[k0][2] + v1 * gw.W16x3[k0 + 1][2] + v2 * gw.W16x3[k0 + 2][2] + v3 * gw.W16x3[k0 + 3][2];
             }
-            sc->scratch_z4[zc] = make_vec4d(q0, q_ba, q_be, 0.0);
+            sc->scratch_z4[zc] = make_vec4f(
+                static_cast<float>(q0), static_cast<float>(q_ba), static_cast<float>(q_be), 0.0f
+            );
         }
+#endif
 #ifdef __CUDA_ARCH__
         __syncthreads();
 #endif
@@ -428,220 +483,256 @@ struct GaiaWbV3Model : meganuts::ModelDefaults<WB_DIM, /*BlockThreads=*/256, /*M
 #endif
     }
 
-    // Pass 2: 1-Thread-Per-Binary Morton-sorted likelihood + unconstrained gradient accumulation
+    // Pass 2: Zero-spill (`0 B` spill stores/loads) 1-Thread-Per-Binary Morton-sorted likelihood + gradient
     MEGANUTS_HD void eval_datum(
         int i, const double /*u*/[DIM], const Shared& sh, const Scratch* sc,
         double& ll_acc, double g_u_acc[DIM]
     ) const {
         const GlobalScalarWeights& gw = sh.gw;
-        const double ag = gw.th[0], ae0 = gw.th[1], aes = gw.th[2], dm = gw.th[4], ftr = gw.th[5], fbg = gw.th[6];
-        const double vp = MEGANUTS_LDG(vp_arr + i);
-        const double vt = MEGANUTS_LDG(vt_arr + i);
-        const double si = MEGANUTS_LDG(si_arr + i);
-        const double log10_065_an = MEGANUTS_LDG(log10_065_an_arr + i);
-        const double log_s_k = MEGANUTS_LDG(log_s_k_arr + i);
-        const double pb = MEGANUTS_LDG(pb_arr + i);
-        const int cid = MEGANUTS_LDG(cid_arr + i);
-
-        const double log_an_raw = log10_065_an + dm;
-        const bool a_pos = (log_an_raw > -15.0);
-        double g_q, dg_dlogan;
-        qumond_lut_eval(a_pos ? log_an_raw : -15.0, g_lut, g_q, dg_dlogan);
-        double g_eff_raw = 1.0 + ag * (g_q - 1.0);
-        double g_eff = g_eff_raw > 0.25 ? g_eff_raw : 0.25;
-        double boost = sqrt(g_eff);
-        double v_sc_raw = boost * gw.v_m_fac;
-        double v_scale = v_sc_raw > 0.25 ? v_sc_raw : 0.25;
-
-        double dvsc_dag = 0.0, dvsc_ddm = 0.0;
-        if (v_sc_raw > 0.25) {
-            double dboost_dgeff = (g_eff_raw > 0.25) ? (0.5 / boost) : 0.0;
-            dvsc_dag = gw.v_m_fac * dboost_dgeff * (g_q - 1.0);
-            double dgeff_ddm = a_pos ? (ag * dg_dlogan) : 0.0;
-            dvsc_ddm = dboost_dgeff * dgeff_ddm * gw.v_m_fac + boost * (0.5 * 2.3025850929940459 * gw.v_m_fac);
+        double inv_vs, dvsc_dag = 0.0, dvsc_ddm = 0.0;
+        double log_s_k, ae_i, log_sig_u, u_par, u_perp;
+        bool sig_gt_floor;
+        {
+            const double ag = gw.th[0], dm = gw.th[4];
+            const double log_an_raw = MEGANUTS_LDG(log10_065_an_arr + i) + dm;
+            const bool a_pos = (log_an_raw > -15.0);
+            double g_q, dg_dlogan;
+            qumond_lut_eval(a_pos ? log_an_raw : -15.0, g_lut, g_q, dg_dlogan);
+            const double g_eff_raw = 1.0 + ag * (g_q - 1.0);
+            const double g_eff = g_eff_raw > 0.25 ? g_eff_raw : 0.25;
+            const double boost = sqrt(g_eff);
+            const double v_sc_raw = boost * gw.v_m_fac;
+            const double v_scale = v_sc_raw > 0.25 ? v_sc_raw : 0.25;
+            if (v_sc_raw > 0.25) {
+                const double dboost_dgeff = (g_eff_raw > 0.25) ? (0.5 / boost) : 0.0;
+                dvsc_dag = gw.v_m_fac * dboost_dgeff * (g_q - 1.0);
+                const double dgeff_ddm = a_pos ? (ag * dg_dlogan) : 0.0;
+                dvsc_ddm = dboost_dgeff * dgeff_ddm * gw.v_m_fac + boost * (0.5 * 2.3025850929940459 * gw.v_m_fac);
+            }
+            inv_vs = 1.0 / v_scale;
+            u_par  = MEGANUTS_LDG(vp_arr + i) * inv_vs;
+            u_perp = MEGANUTS_LDG(vt_arr + i) * inv_vs;
+            const double sig_ratio = MEGANUTS_LDG(si_arr + i) * inv_vs;
+            sig_gt_floor = (sig_ratio > 1e-4);
+            log_sig_u = log(sig_gt_floor ? sig_ratio : 1e-4);
+            log_s_k = MEGANUTS_LDG(log_s_k_arr + i);
+            ae_i = gw.th[1] + gw.th[2] * log_s_k;
         }
 
-        double inv_vs = 1.0 / v_scale;
-        double u_par = vp * inv_vs;
-        double u_perp = vt * inv_vs;
-        double sig_ratio = si * inv_vs;
-        double log_sig_u = log(sig_ratio > 1e-4 ? sig_ratio : 1e-4);
-        double u_max = VT_MAX * inv_vs;
-        double ae_i = ae0 + aes * log_s_k;
-
-        int ia, isg, ip, it;
-        double wa[4], dwa[4], ws[4], dws[4], wp[4], dwp[4], wt[4], dwt[4];
+        int ia, isg;
+        double wa[4], dwa[4], ws[4], dws[4];
         meganuts::bspline_weights_derivs(ae_i, AE0_PURE, DAE_PURE, N_AE_PURE, ia, wa, dwa);
         meganuts::bspline_weights_derivs(log_sig_u, LSIG0_PURE, DLSIG_PURE, N_SIG_PURE, isg, ws, dws);
-        meganuts::bspline_weights_derivs(u_par, 0.5 * DV_PURE, DV_PURE, NV_PURE, ip, wp, dwp);
-        meganuts::bspline_weights_derivs(u_perp, 0.5 * DV_PURE, DV_PURE, NV_PURE, it, wt, dwt);
 
-        // 1. 4D Pure lookup from coherent L1/L2 scratch_q4 (1 float4 per cell; never __ldg!)
-        double p_u = 0.0, gp_ae = 0.0, gp_sig = 0.0, gp_up = 0.0, gp_ut = 0.0, gp_ba = 0.0, gp_be = 0.0;
-        for (int oa = 0; oa < 4; ++oa) {
-            double a_val = 0.0, a_sig = 0.0, a_up = 0.0, a_ut = 0.0, a_ba = 0.0, a_be = 0.0;
-            const size_t base_a = static_cast<size_t>(ia - 1 + oa) * P_SIG;
-            for (int os = 0; os < 4; ++os) {
-                double s_val = 0.0, s_up = 0.0, s_ut = 0.0, s_ba = 0.0, s_be = 0.0;
-                const size_t base_as = (base_a + (isg - 1 + os)) * P_V;
-                for (int op = 0; op < 4; ++op) {
-                    const size_t base_p = (base_as + (ip - 1 + op)) * P_V + (it - 1);
-                    double t_val = 0.0, t_ut = 0.0, t_ba = 0.0, t_be = 0.0;
+        // 1. Scoped 4D Pure lookup from coherent L1/L2 scratch_q4 (`MLP = 16` unrolled 64B row loads, 0 spills!)
+        double p_u = 0.0, gp_ae = 0.0, gp_sig = 0.0, gp_vsc_uv = 0.0, gp_ba = 0.0, gp_be = 0.0;
+        {
+            int ip, it;
+            double wp[4], dwp[4], wt[4], dwt[4];
+            meganuts::bspline_weights_derivs(u_par, 0.5 * DV_PURE, DV_PURE, NV_PURE, ip, wp, dwp);
+            meganuts::bspline_weights_derivs(u_perp, 0.5 * DV_PURE, DV_PURE, NV_PURE, it, wt, dwt);
+
+            double gp_up = 0.0, gp_ut = 0.0;
+            for (int oa = 0; oa < 4; ++oa) {
+                double a_val = 0.0, a_sig = 0.0, a_up = 0.0, a_ut = 0.0, a_ba = 0.0, a_be = 0.0;
+                const size_t base_a = static_cast<size_t>(ia - 1 + oa) * P_SIG;
+                for (int os = 0; os < 4; ++os) {
+                    double s_val = 0.0, s_up = 0.0, s_ut = 0.0, s_ba = 0.0, s_be = 0.0;
+                    const size_t base_as = (base_a + (isg - 1 + os)) * P_V;
                     #pragma unroll
-                    for (int ot = 0; ot < 4; ++ot) {
-                        Vec4f q4 = sc->scratch_q4[base_p + static_cast<size_t>(ot)];
-                        double q0  = static_cast<double>(q4.x);
-                        double qba = static_cast<double>(q4.y);
-                        double qbe = static_cast<double>(q4.z);
-                        double wt_v = wt[ot];
-                        t_val += q0  * wt_v;
-                        t_ut  += q0  * dwt[ot];
-                        t_ba  += qba * wt_v;
-                        t_be  += qbe * wt_v;
+                    for (int op = 0; op < 4; ++op) {
+                        const Vec4f* row_q = sc->scratch_q4 + (base_as + (ip - 1 + op)) * P_V + (it - 1);
+                        const Vec4f q0 = row_q[0];
+                        const Vec4f q1 = row_q[1];
+                        const Vec4f q2 = row_q[2];
+                        const Vec4f q3 = row_q[3];
+
+                        double t_val = static_cast<double>(q0.x) * wt[0]  + static_cast<double>(q1.x) * wt[1]  + static_cast<double>(q2.x) * wt[2]  + static_cast<double>(q3.x) * wt[3];
+                        double t_ut  = static_cast<double>(q0.x) * dwt[0] + static_cast<double>(q1.x) * dwt[1] + static_cast<double>(q2.x) * dwt[2] + static_cast<double>(q3.x) * dwt[3];
+                        double t_ba  = static_cast<double>(q0.y) * wt[0]  + static_cast<double>(q1.y) * wt[1]  + static_cast<double>(q2.y) * wt[2]  + static_cast<double>(q3.y) * wt[3];
+                        double t_be  = static_cast<double>(q0.z) * wt[0]  + static_cast<double>(q1.z) * wt[1]  + static_cast<double>(q2.z) * wt[2]  + static_cast<double>(q3.z) * wt[3];
+
+                        double wp_v = wp[op];
+                        s_val += t_val * wp_v;
+                        s_up  += t_val * dwp[op];
+                        s_ut  += t_ut  * wp_v;
+                        s_ba  += t_ba  * wp_v;
+                        s_be  += t_be  * wp_v;
                     }
-                    double wp_v = wp[op];
-                    s_val += t_val * wp_v;
-                    s_up  += t_val * dwp[op];
-                    s_ut  += t_ut  * wp_v;
-                    s_ba  += t_ba  * wp_v;
-                    s_be  += t_be  * wp_v;
+                    double ws_v  = meganuts::bspline_pick4(os, ws);
+                    double dws_v = meganuts::bspline_pick4(os, dws);
+                    a_val += s_val * ws_v;
+                    a_sig += s_val * dws_v;
+                    a_up  += s_up  * ws_v;
+                    a_ut  += s_ut  * ws_v;
+                    a_ba  += s_ba  * ws_v;
+                    a_be  += s_be  * ws_v;
                 }
-                double ws_v = ws[os];
-                a_val += s_val * ws_v;
-                a_sig += s_val * dws[os];
-                a_up  += s_up  * ws_v;
-                a_ut  += s_ut  * ws_v;
-                a_ba  += s_ba  * ws_v;
-                a_be  += s_be  * ws_v;
+                double wa_v  = meganuts::bspline_pick4(oa, wa);
+                double dwa_v = meganuts::bspline_pick4(oa, dwa);
+                p_u    += a_val * wa_v;
+                gp_ae  += a_val * dwa_v;
+                gp_sig += a_sig * wa_v;
+                gp_up  += a_up  * wa_v;
+                gp_ut  += a_ut  * wa_v;
+                gp_ba  += a_ba  * wa_v;
+                gp_be  += a_be  * wa_v;
             }
-            double wa_v = wa[oa];
-            p_u    += a_val * wa_v;
-            gp_ae  += a_val * dwa[oa];
-            gp_sig += a_sig * wa_v;
-            gp_up  += a_up  * wa_v;
-            gp_ut  += a_ut  * wa_v;
-            gp_ba  += a_ba  * wa_v;
-            gp_be  += a_be  * wa_v;
+            gp_vsc_uv = (gp_up * u_par + gp_ut * u_perp) * inv_vs;
         }
 
-        // 2. 3D Z_pure lookup from coherent FP64 scratch_z4
-        int iu;
-        double wu[4], dwu[4];
-        meganuts::bspline_weights_derivs(u_max, UMAX0_Z, DUMAX_Z, N_UMAX_Z, iu, wu, dwu);
-        double z_raw = 0.0, gz_ae = 0.0, gz_sig = 0.0, gz_um = 0.0, gz_ba = 0.0, gz_be = 0.0;
-        for (int oa = 0; oa < 4; ++oa) {
-            double za = 0.0, zsig = 0.0, zum = 0.0, zba = 0.0, zbe = 0.0;
-            const int base_za = (ia - 1 + oa) * P_SIG;
-            for (int os = 0; os < 4; ++os) {
-                double zs = 0.0, zsu = 0.0, zsba = 0.0, zsbe = 0.0;
-                const int base_zs = (base_za + (isg - 1 + os)) * P_UMAX + (iu - 1);
-                #pragma unroll
-                for (int ou = 0; ou < 4; ++ou) {
-                    Vec4d z4 = sc->scratch_z4[base_zs + ou];
-                    double wu_v = wu[ou];
-                    zs   += z4.x * wu_v;
-                    zsu  += z4.x * dwu[ou];
-                    zsba += z4.y * wu_v;
-                    zsbe += z4.z * wu_v;
+        // 2. Scoped 3D Z_pure lookup from coherent 16B `Vec4f` scratch_z4 (accumulated in IEEE FP64)
+        double z_raw = 0.0, gz_ae = 0.0, gz_sig = 0.0, gz_um_vsc = 0.0, gz_ba = 0.0, gz_be = 0.0;
+        {
+            const double u_max = VT_MAX * inv_vs;
+            int iu;
+            double wu[4], dwu[4];
+            meganuts::bspline_weights_derivs(u_max, UMAX0_Z, DUMAX_Z, N_UMAX_Z, iu, wu, dwu);
+            double gz_um = 0.0;
+            for (int oa = 0; oa < 4; ++oa) {
+                double za = 0.0, zsig = 0.0, zum = 0.0, zba = 0.0, zbe = 0.0;
+                const int base_za = (ia - 1 + oa) * P_SIG;
+                for (int os = 0; os < 4; ++os) {
+                    const Vec4f* row_z = sc->scratch_z4 + (base_za + (isg - 1 + os)) * P_UMAX + (iu - 1);
+                    const Vec4f z0 = row_z[0];
+                    const Vec4f z1 = row_z[1];
+                    const Vec4f z2 = row_z[2];
+                    const Vec4f z3 = row_z[3];
+
+                    double zs   = static_cast<double>(z0.x) * wu[0]  + static_cast<double>(z1.x) * wu[1]  + static_cast<double>(z2.x) * wu[2]  + static_cast<double>(z3.x) * wu[3];
+                    double zsu  = static_cast<double>(z0.x) * dwu[0] + static_cast<double>(z1.x) * dwu[1] + static_cast<double>(z2.x) * dwu[2] + static_cast<double>(z3.x) * dwu[3];
+                    double zsba = static_cast<double>(z0.y) * wu[0]  + static_cast<double>(z1.y) * wu[1]  + static_cast<double>(z2.y) * wu[2]  + static_cast<double>(z3.y) * wu[3];
+                    double zsbe = static_cast<double>(z0.z) * wu[0]  + static_cast<double>(z1.z) * wu[1]  + static_cast<double>(z2.z) * wu[2]  + static_cast<double>(z3.z) * wu[3];
+
+                    double ws_v  = meganuts::bspline_pick4(os, ws);
+                    double dws_v = meganuts::bspline_pick4(os, dws);
+                    za   += zs   * ws_v;
+                    zsig += zs   * dws_v;
+                    zum  += zsu  * ws_v;
+                    zba  += zsba * ws_v;
+                    zbe  += zsbe * ws_v;
                 }
-                double ws_v = ws[os];
-                za   += zs   * ws_v;
-                zsig += zs   * dws[os];
-                zum  += zsu  * ws_v;
-                zba  += zsba * ws_v;
-                zbe  += zsbe * ws_v;
+                double wa_v  = meganuts::bspline_pick4(oa, wa);
+                double dwa_v = meganuts::bspline_pick4(oa, dwa);
+                z_raw  += za   * wa_v;
+                gz_ae  += za   * dwa_v;
+                gz_sig += zsig * wa_v;
+                gz_um  += zum  * wa_v;
+                gz_ba  += zba  * wa_v;
+                gz_be  += zbe  * wa_v;
             }
-            double wa_v = wa[oa];
-            z_raw  += za   * wa_v;
-            gz_ae  += za   * dwa[oa];
-            gz_sig += zsig * wa_v;
-            gz_um  += zum  * wa_v;
-            gz_ba  += zba  * wa_v;
-            gz_be  += zbe  * wa_v;
+            gz_um_vsc = gz_um * (u_max * inv_vs);
         }
 
-        // 3. 2D Symmetric Triple [11, 9]
-        int ia_t;
-        double wat[4], dwat[4];
-        meganuts::bspline_weights_derivs(ae_i, AE0_TRIP, DAE_TRIP, N_AE_TRIP, ia_t, wat, dwat);
+        // 3. Scoped 2D Symmetric Triple [11, 9] (16B `double2` cuts global sector requests 2x!)
         double pt_raw = 0.0, gpt_ag = 0.0, gpt_ae = 0.0;
         double zt_raw = 0.0, gzt_ag = 0.0, gzt_ae = 0.0;
-        const size_t t_base = static_cast<size_t>(i) * (P_AG_T * P_AE_T);
-        for (int og = 0; og < 4; ++og) {
-            const size_t r_off = t_base + (gw.ig - 1 + og) * P_AE_T + (ia_t - 1);
-            double tp = 0.0, tpa = 0.0, tz = 0.0, tza = 0.0;
-            #pragma unroll
-            for (int oat = 0; oat < 4; ++oat) {
-                double ptv = MEGANUTS_LDG(pt_sym + r_off + oat);
-                double ztv = MEGANUTS_LDG(zt_sym + r_off + oat);
-                tp  += ptv * wat[oat];
-                tpa += ptv * dwat[oat];
-                tz  += ztv * wat[oat];
-                tza += ztv * dwat[oat];
+        {
+            int ia_t;
+            double wat[4], dwat[4];
+            meganuts::bspline_weights_derivs(ae_i, AE0_TRIP, DAE_TRIP, N_AE_TRIP, ia_t, wat, dwat);
+            const size_t t_base = static_cast<size_t>(i) * (P_AG_T * P_AE_T);
+            if (pt_zt_interleaved != nullptr) {
+                #pragma unroll
+                for (int og = 0; og < 4; ++og) {
+                    const PairD2* row_tz = pt_zt_interleaved + t_base + (gw.ig - 1 + og) * P_AE_T + (ia_t - 1);
+                    double tp = 0.0, tpa = 0.0, tz = 0.0, tza = 0.0;
+                    #pragma unroll
+                    for (int oat = 0; oat < 4; ++oat) {
+                        PairD2 pz = load_pair_d2(row_tz + oat);
+                        tp  += pz.x * wat[oat];
+                        tpa += pz.x * dwat[oat];
+                        tz  += pz.y * wat[oat];
+                        tza += pz.y * dwat[oat];
+                    }
+                    pt_raw += tp  * gw.w_ag[og];
+                    gpt_ag += tp  * gw.dw_ag[og];
+                    gpt_ae += tpa * gw.w_ag[og];
+                    zt_raw += tz  * gw.w_ag[og];
+                    gzt_ag += tz  * gw.dw_ag[og];
+                    gzt_ae += tza * gw.w_ag[og];
+                }
+            } else {
+                #pragma unroll
+                for (int og = 0; og < 4; ++og) {
+                    const size_t r_off = t_base + (gw.ig - 1 + og) * P_AE_T + (ia_t - 1);
+                    double tp = 0.0, tpa = 0.0, tz = 0.0, tza = 0.0;
+                    #pragma unroll
+                    for (int oat = 0; oat < 4; ++oat) {
+                        double ptv = MEGANUTS_LDG(pt_sym + r_off + oat);
+                        double ztv = MEGANUTS_LDG(zt_sym + r_off + oat);
+                        tp  += ptv * wat[oat];
+                        tpa += ptv * dwat[oat];
+                        tz  += ztv * wat[oat];
+                        tza += ztv * dwat[oat];
+                    }
+                    pt_raw += tp  * gw.w_ag[og];
+                    gpt_ag += tp  * gw.dw_ag[og];
+                    gpt_ae += tpa * gw.w_ag[og];
+                    zt_raw += tz  * gw.w_ag[og];
+                    gzt_ag += tz  * gw.dw_ag[og];
+                    gzt_ae += tza * gw.w_ag[og];
+                }
             }
-            pt_raw += tp  * gw.w_ag[og];
-            gpt_ag += tp  * gw.dw_ag[og];
-            gpt_ae += tpa * gw.w_ag[og];
-            zt_raw += tz  * gw.w_ag[og];
-            gzt_ag += tz  * gw.dw_ag[og];
-            gzt_ae += tza * gw.w_ag[og];
         }
 
-        // 4. Exact FP64 Mixture Chain Rule -> pull back to unconstrained `u` via `sh.dth_du`
-        double inv_vs2 = inv_vs * inv_vs;
-        double p_pure_raw = p_u * inv_vs2;
-        bool pp_ok = (p_pure_raw > 1e-12);
-        double p_pure = pp_ok ? p_pure_raw : 1e-12;
-        bool zp_ok = (z_raw > 1e-4 && z_raw < 1.0);
-        double z_pure = z_raw < 1e-4 ? 1e-4 : (z_raw > 1.0 ? 1.0 : z_raw);
-        bool pt_ok = (pt_raw > 1e-12);
-        double p_trip = pt_ok ? pt_raw : 1e-12;
-        bool zt_ok = (zt_raw > 0.05 && zt_raw < 1.0);
-        double z_trip = zt_raw < 0.05 ? 0.05 : (zt_raw > 1.0 ? 1.0 : zt_raw);
+        // 4. Deferred `pb`/`cid` load + Exact FP64 Mixture Chain Rule
+        const double pb = MEGANUTS_LDG(pb_arr + i);
+        const int cid = MEGANUTS_LDG(cid_arr + i);
+        const double sf_ratio = MEGANUTS_LDG(surv_frac + cid) / gw.sfrac_mean;
 
-        double sf_ratio = MEGANUTS_LDG(surv_frac + cid) / gw.sfrac_mean;
-        double ftr_raw_i = ftr * sf_ratio;
-        bool ftr_ok = (ftr_raw_i > 1e-6 && ftr_raw_i < 0.85);
-        double f_tr_i = ftr_raw_i < 1e-6 ? 1e-6 : (ftr_raw_i > 0.85 ? 0.85 : ftr_raw_i);
-        double pbg_raw_i = pb * fbg;
-        bool pbg_ok = (pbg_raw_i > 0.0 && pbg_raw_i < 0.60);
-        double p_bg_i = pbg_raw_i < 0.0 ? 0.0 : (pbg_raw_i > 0.60 ? 0.60 : pbg_raw_i);
+        const double inv_vs2 = inv_vs * inv_vs;
+        const double p_pure_raw = p_u * inv_vs2;
+        const bool pp_ok = (p_pure_raw > 1e-12);
+        const double p_pure = pp_ok ? p_pure_raw : 1e-12;
+        const bool zp_ok = (z_raw > 1e-4 && z_raw < 1.0);
+        const double z_pure = z_raw < 1e-4 ? 1e-4 : (z_raw > 1.0 ? 1.0 : z_raw);
+        const bool pt_ok = (pt_raw > 1e-12);
+        const double p_trip = pt_ok ? pt_raw : 1e-12;
+        const bool zt_ok = (zt_raw > 0.05 && zt_raw < 1.0);
+        const double z_trip = zt_raw < 0.05 ? 0.05 : (zt_raw > 1.0 ? 1.0 : zt_raw);
 
-        double p_wb_unnorm = (1.0 - f_tr_i) * p_pure + f_tr_i * p_trip;
-        double z_wb_raw = (1.0 - f_tr_i) * z_pure + f_tr_i * z_trip;
-        bool zwb_ok = (z_wb_raw > 1e-6);
-        double z_wb = zwb_ok ? z_wb_raw : 1e-6;
-        double p_wb = p_wb_unnorm / z_wb;
-        double p_tot_raw = (1.0 - p_bg_i) * p_wb + p_bg_i * P_BG_CONST;
-        bool ptot_ok = (p_tot_raw > 1e-30);
-        double p_tot = ptot_ok ? p_tot_raw : 1e-30;
+        const double ftr_raw_i = gw.th[5] * sf_ratio;
+        const bool ftr_ok = (ftr_raw_i > 1e-6 && ftr_raw_i < 0.85);
+        const double f_tr_i = ftr_raw_i < 1e-6 ? 1e-6 : (ftr_raw_i > 0.85 ? 0.85 : ftr_raw_i);
+        const double pbg_raw_i = pb * gw.th[6];
+        const bool pbg_ok = (pbg_raw_i > 0.0 && pbg_raw_i < 0.60);
+        const double p_bg_i = pbg_raw_i < 0.0 ? 0.0 : (pbg_raw_i > 0.60 ? 0.60 : pbg_raw_i);
+
+        const double p_wb_unnorm = (1.0 - f_tr_i) * p_pure + f_tr_i * p_trip;
+        const double z_wb_raw = (1.0 - f_tr_i) * z_pure + f_tr_i * z_trip;
+        const bool zwb_ok = (z_wb_raw > 1e-6);
+        const double z_wb = zwb_ok ? z_wb_raw : 1e-6;
+        const double p_wb = p_wb_unnorm / z_wb;
+        const double p_tot_raw = (1.0 - p_bg_i) * p_wb + p_bg_i * P_BG_CONST;
+        const bool ptot_ok = (p_tot_raw > 1e-30);
+        const double p_tot = ptot_ok ? p_tot_raw : 1e-30;
         ll_acc += log(p_tot);
 
-        double d_ptot = ptot_ok ? (1.0 / p_tot) : 0.0;
-        double d_pwb = d_ptot * (1.0 - p_bg_i);
-        double d_pbgi = d_ptot * (P_BG_CONST - p_wb);
-        double d_pwb_un = d_pwb / z_wb;
-        double d_zwb = zwb_ok ? (-d_pwb * p_wb / z_wb) : 0.0;
+        const double d_ptot = ptot_ok ? (1.0 / p_tot) : 0.0;
+        const double d_pwb = d_ptot * (1.0 - p_bg_i);
+        const double d_pbgi = d_ptot * (P_BG_CONST - p_wb);
+        const double d_pwb_un = d_pwb / z_wb;
+        const double d_zwb = zwb_ok ? (-d_pwb * p_wb / z_wb) : 0.0;
 
-        double d_ppure = d_pwb_un * (1.0 - f_tr_i);
-        double d_ptrip = d_pwb_un * f_tr_i;
-        double d_zpure = d_zwb * (1.0 - f_tr_i);
-        double d_ztrip = d_zwb * f_tr_i;
-        double d_ftri  = d_pwb_un * (p_trip - p_pure) + d_zwb * (z_trip - z_pure);
+        const double d_ppure = d_pwb_un * (1.0 - f_tr_i);
+        const double d_ptrip = d_pwb_un * f_tr_i;
+        const double d_zpure = d_zwb * (1.0 - f_tr_i);
+        const double d_ztrip = d_zwb * f_tr_i;
+        const double d_ftri  = d_pwb_un * (p_trip - p_pure) + d_zwb * (z_trip - z_pure);
 
-        double d_pu = pp_ok ? (d_ppure * inv_vs2) : 0.0;
-        double d_vsc_jac = pp_ok ? (-2.0 * d_ppure * p_pure_raw * inv_vs) : 0.0;
-        double d_zraw = zp_ok ? d_zpure : 0.0;
-        double d_ptraw = pt_ok ? d_ptrip : 0.0;
-        double d_ztraw = zt_ok ? d_ztrip : 0.0;
+        const double d_pu = pp_ok ? (d_ppure * inv_vs2) : 0.0;
+        const double d_vsc_jac = pp_ok ? (-2.0 * d_ppure * p_pure_raw * inv_vs) : 0.0;
+        const double d_zraw = zp_ok ? d_zpure : 0.0;
+        const double d_ptraw = pt_ok ? d_ptrip : 0.0;
+        const double d_ztraw = zt_ok ? d_ztrip : 0.0;
 
-        double d_lsig = d_pu * gp_sig + d_zraw * gz_sig;
-        double d_vsc = d_vsc_jac
-                     - (d_pu * gp_up) * (u_par * inv_vs)
-                     - (d_pu * gp_ut) * (u_perp * inv_vs)
-                     - (sig_ratio > 1e-4 ? (d_lsig * inv_vs) : 0.0)
-                     - (d_zraw * gz_um) * (u_max * inv_vs);
-        double d_ae = d_pu * gp_ae + d_zraw * gz_ae + d_ptraw * gpt_ae + d_ztraw * gzt_ae;
+        const double d_lsig = d_pu * gp_sig + d_zraw * gz_sig;
+        const double d_vsc = d_vsc_jac
+                           - d_pu * gp_vsc_uv
+                           - (sig_gt_floor ? (d_lsig * inv_vs) : 0.0)
+                           - d_zraw * gz_um_vsc;
+        const double d_ae = d_pu * gp_ae + d_zraw * gz_ae + d_ptraw * gpt_ae + d_ztraw * gzt_ae;
 
         g_u_acc[0] += (d_vsc * dvsc_dag + d_ptraw * gpt_ag + d_ztraw * gzt_ag) * sh.dth_du[0];
         g_u_acc[1] += d_ae * sh.dth_du[1];

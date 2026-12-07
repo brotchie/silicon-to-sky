@@ -130,6 +130,15 @@ MEGANUTS_HD void bspline_weights_derivs(
     idx_p2 = cell + 2;
 }
 
+// Scalar-register selector for length-4 B-spline weight arrays inside non-unrolled outer loops.
+// Indexing `w[o]` by a runtime loop variable `o` forces `nvcc` SROA to abort and spill `double w[4]`
+// to local stack memory (`STL`/`LDL`, causing 32x L2 sector amplification on Ampere/Hopper).
+// Reading only constant indices `0..3` compiles to 3 1-cycle `SEL` instructions with 0 B spills.
+MEGANUTS_HD double bspline_pick4(int idx, const double a[4]) {
+    return (idx < 2) ? ((idx == 0) ? a[0] : a[1])
+                     : ((idx == 2) ? a[2] : a[3]);
+}
+
 #ifdef __CUDACC__
 // Extract 4 contiguous floats `row[offset .. offset+3]` from a 16-byte-aligned `float4` row
 // using at most two 128-bit `LDG.E.128` instructions (vs. four unaligned 32-bit loads).

@@ -1,6 +1,7 @@
 // Multi-threaded C++17 CPU entrypoint for `GaiaWbV3Model` powered by `<meganuts/meganuts.cuh>`.
 // Compiles locally on macOS/Linux via `meganuts.compile_cpu(...)` for $0 Gate 1 parity & CPU fan-out.
 
+#include <vector>
 #include "wb_model.cuh"
 
 using namespace gaia_dr4_wb;
@@ -31,6 +32,12 @@ void wb_v3_eval_batch_cpu(
     double* out_lp,
     double* out_gz
 ) {
+    const size_t trip_elems = static_cast<size_t>(n_real) * (P_AG_T * P_AE_T);
+    std::vector<PairD2> tz_host(trip_elems);
+    for (size_t k = 0; k < trip_elems; ++k) {
+        tz_host[k] = PairD2{pt_sym[k], zt_sym[k]};
+    }
+
     GaiaWbV3Model model{};
     model.n_data = n_real;
     model.total_prior_log_norm = total_prior_log_norm;
@@ -46,6 +53,7 @@ void wb_v3_eval_batch_cpu(
     model.zp5_T = zp5_T;
     model.pt_sym = pt_sym;
     model.zt_sym = zt_sym;
+    model.pt_zt_interleaved = tz_host.data();
     model.surv_frac = surv_frac;
     model.g_lut = g_lut;
 
@@ -81,6 +89,12 @@ void wb_v3_run_nuts_cpu(
     int32_t* out_n_div,
     int32_t* out_n_leapfrogs
 ) {
+    const size_t trip_elems = static_cast<size_t>(n_real) * (P_AG_T * P_AE_T);
+    std::vector<PairD2> tz_host(trip_elems);
+    for (size_t k = 0; k < trip_elems; ++k) {
+        tz_host[k] = PairD2{pt_sym[k], zt_sym[k]};
+    }
+
     GaiaWbV3Model model{};
     model.n_data = n_real;
     model.total_prior_log_norm = total_prior_log_norm;
@@ -96,6 +110,7 @@ void wb_v3_run_nuts_cpu(
     model.zp5_T = zp5_T;
     model.pt_sym = pt_sym;
     model.zt_sym = zt_sym;
+    model.pt_zt_interleaved = tz_host.data();
     model.surv_frac = surv_frac;
     model.g_lut = g_lut;
 

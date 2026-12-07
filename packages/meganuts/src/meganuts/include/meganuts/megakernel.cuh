@@ -43,10 +43,11 @@ struct MegakernelShared {
 };
 
 // Evaluate `(logp, grad_z)` cooperatively across all threads in one CUDA block.
-// Marked `__noinline__` so `nvcc` keeps register pressure isolated between likelihood evaluation
-// and thread 0's NUTS tree-building state machine.
+// Marked `__forceinline__` so worker threads `1 .. BLOCK_THREADS-1` never execute a CUDA ABI
+// `CAL` instruction (eliminating callee-saved `STL`/`LDL` local stack spills across the warp),
+// while thread 0's NUTS tree-building FSM is isolated in `__noinline__ thread0_fsm_advance`.
 template <typename Model>
-static __device__ __noinline__ void block_eval_model(
+static __device__ __forceinline__ void block_eval_model(
     int tid,
     int warp_id,
     int lane_id,
@@ -117,6 +118,20 @@ static __device__ __noinline__ void block_eval_model(
         sh.out_lp = ll_total + lp_prior;
     }
     __syncthreads();
+}
+
+template <typename Model>
+static __device__ __noinline__ void thread0_fsm_advance(
+    const Model& model,
+    MegakernelShared<Model>& sh,
+    double* __restrict__ out_samples
+) {
+    constexpr int DIM = Model::DIM;
+    sh.fsm.on_eval_done(
+        sh.out_lp, sh.out_gz, sh.u_map, sh.L_chol,
+        out_samples, sh.active_chain_id,
+        [&](const double u[DIM], double dst[DIM]) { model.write_sample(u, dst); }
+    );
 }
 
 // Pointwise batch evaluation kernel for Gate 1 bitwise/numerical parity checks (`1 block = 1 point`).
@@ -201,11 +216,7 @@ __global__ void nuts_megakernel(
         while (!sh.fsm.finished) {
             block_eval_model<Model>(tid, warp_id, lane_id, model, sh.fsm.z_eval, block_sc, sh);
             if (tid == 0) {
-                sh.fsm.on_eval_done(
-                    sh.out_lp, sh.out_gz, sh.u_map, sh.L_chol,
-                    out_samples, sh.active_chain_id,
-                    [&](const double u[DIM], double dst[DIM]) { model.write_sample(u, dst); }
-                );
+                thread0_fsm_advance<Model>(model, sh, out_samples);
             }
             __syncthreads();
         }
@@ -221,6 +232,20 @@ __global__ void nuts_megakernel(
     if (tid == 0 && out_block_cycles) {
         out_block_cycles[blockIdx.x] = clock64() - cycle_start;
     }
+}
+
+// Configure unified L1/Shared-Memory carveout percentage (`0..100`, or `-1` for driver default)
+// for `nuts_megakernel<Model>`. On Ampere A100 (192 KB unified L1/SMEM), default `CachePreferNone`
+// reserves only 32 KB SMEM (`Block Limit Shared Mem = 1` whenever static SMEM > 16 KB); passing
+// `carveout_pct = 35` (64 KB SMEM / 128 KB L1) or `55` (100 KB SMEM / 92 KB L1) unlocks 2-4 blocks/SM.
+template <typename Model>
+inline cudaError_t configure_megakernel_smem_carveout(int carveout_pct) {
+    const int attr = (carveout_pct >= 0) ? carveout_pct : cudaSharedmemCarveoutDefault;
+    return cudaFuncSetAttribute(
+        nuts_megakernel<Model>,
+        cudaFuncAttributePreferredSharedMemoryCarveout,
+        attr
+    );
 }
 
 }  // namespace meganuts

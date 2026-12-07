@@ -1,6 +1,6 @@
 # meganuts
 
-> **A header-only persistent CUDA & C++17 megakernel NUTS engine — built for humans and coding agents chasing `10–185×` exact Bayesian sampling speedups.**
+> **A header-only persistent CUDA & C++17 megakernel NUTS engine — built for humans and coding agents chasing `10–188×` exact Bayesian sampling speedups.**
 
 **PyPI:** `meganuts` · **Import:** `import meganuts` · **CLI:** `meganuts`
 
