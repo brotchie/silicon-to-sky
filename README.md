@@ -47,4 +47,6 @@ uv run wb describe --json
 - Monorepo Agent Contract: [`AGENTS.md`](AGENTS.md)
 - Contributing & Standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Modal Cloud GPU Runners: [`runners/modal/README.md`](runners/modal/README.md)
+- External Published MOND Benchmark Reproduction (Banik & Zhao 2018; Banik+24): [`docs/external-mond-benchmark.md`](docs/external-mond-benchmark.md)
+- Scientific & Bayesian HPC Credibility Checklist: [`docs/credibility-and-validation-checklist.md`](docs/credibility-and-validation-checklist.md)
 - Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)

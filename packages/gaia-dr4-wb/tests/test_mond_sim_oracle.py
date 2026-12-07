@@ -54,6 +54,7 @@ def test_mu_nu_exact_inverse_and_qumond_aqual_pde_oracles():
         acc, _ = eval_axisymmetric_accel_and_phi_jax(pos_deep, tab)
         gr_num = jnp.sum(acc * r_hat, axis=-1)
         gth_num = jnp.sum(acc * th_hat, axis=-1)
+        assert spec.formulation in ("qumond", "aqual")
         gr_ana, gth_ana = analytic_deep_efe_accel_jax(
             r_deep, mu_test, spec.g_ext_over_a0, spec.interp, spec.formulation
         )
@@ -209,3 +210,39 @@ def test_pair_gc_alignment_geometry_invariants():
     c2 = compute_pair_gc_alignment_np(np.array([180.01]), np.array([0.0]), np.array([180.0]), np.array([0.0]))
     assert 0.0 <= c1[0] <= 1.0
     assert abs(float(c1[0] - c2[0])) < 1e-12
+
+
+@pytest.mark.oracle
+def test_banik_zhao_2018_table3_external_benchmark():
+    """Verify QUMOND & AQUAL axisymmetric PDE solvers match Banik & Zhao (2018, MNRAS 480, 2660, Table 3)."""
+    from gaia_dr4_wb.physics.mond_fields import InterpFamily, solve_ye_newtonian_general
+
+    # Banik & Zhao (2018) Table 3 at actual Galactic g_ext = 1.785 a_0 (McMillan 2017 LSR)
+    bz18_table3: dict[InterpFamily, dict[str, float]] = {
+        "standard": {"nu_ext": 1.1462, "qumond_eta": 1.0726, "aqual_eta": 1.0661},
+        "simple": {"nu_ext": 1.5602, "qumond_eta": 1.4228, "aqual_eta": 1.4056},
+        "mls": {"nu_ext": 1.5081, "qumond_eta": 1.3692, "aqual_eta": 1.3508},
+    }
+    g_ext = 1.785
+    mu_gl, w_gl = np.polynomial.legendre.leggauss(64)
+    r_test = 12.0
+    pos = jnp.asarray(
+        np.stack([r_test * np.sqrt(1.0 - mu_gl**2), np.zeros_like(mu_gl), r_test * mu_gl], axis=-1),
+        dtype=jnp.float64,
+    )
+    r_hat = pos / r_test
+
+    for interp, expected in bz18_table3.items():
+        y_en = solve_ye_newtonian_general(g_ext, interp=interp)
+        nu_ext = float(nu_interp_jax(jnp.asarray(y_en, dtype=jnp.float64), interp))
+        assert abs(nu_ext - expected["nu_ext"]) < 1e-4
+
+        for formulation, key in (("qumond", "qumond_eta"), ("aqual", "aqual_eta")):
+            spec = get_gravity_theory(f"{formulation}_{interp}", g_ext_over_a0=g_ext)
+            tab = solve_axisymmetric_mond_table(spec)
+            if formulation == "aqual":
+                assert tab.pde_residual < 1e-8
+            acc, _ = eval_axisymmetric_accel_and_phi_jax(pos, tab)
+            gr = np.asarray(jnp.sum(acc * r_hat, axis=-1))
+            eta_pde = float(0.5 * np.sum(w_gl * (-(r_test**2) * gr)))
+            assert abs(eta_pde - expected[key]) / expected[key] < 5e-4
