@@ -131,8 +131,113 @@ def run_suite_on_l4(
     hwang24_bytes: bytes | None = None,
     compute_evidence: bool = False,
 ) -> dict[str, Any]:
-    """Execute a batch of RunSpecs inside a single L4 container using `meganuts` V3."""
+    """Execute a batch of RunSpecs inside a single L4 container using `meganuts`."""
     return _run_suite_impl(spec_dicts, catalog_bytes, dust_bytes, hwang24_bytes, compute_evidence)
+
+
+@app.function(image=cuda_image, gpu="A100-80GB", timeout=600, cpu=4, memory=32768)
+def profile_ncu_on_a100(catalog_bytes: bytes) -> dict[str, Any]:
+    """Run `meganuts.run_ncu_profile` + `meganuts.dump_sass` on A100-80GB (`sm_80`)."""
+    return _profile_ncu_impl(catalog_bytes, arch="sm_80")
+
+
+@app.function(image=cuda_image, gpu="L4", timeout=600, cpu=4, memory=16384)
+def profile_ncu_on_l4(catalog_bytes: bytes) -> dict[str, Any]:
+    """Run `meganuts.run_ncu_profile` + `meganuts.dump_sass` on L4 (`sm_89`)."""
+    return _profile_ncu_impl(catalog_bytes, arch="sm_89")
+
+
+def _profile_ncu_impl(catalog_bytes: bytes, arch: str) -> dict[str, Any]:
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+    import sys
+
+    import jax
+    import meganuts
+    import numpy as np
+    from gaia_dr4_wb.catalog.export import load_catalog
+    from gaia_dr4_wb.contracts import RunSpec
+    from gaia_dr4_wb.inference.local_map import compute_map_and_whitening
+    from gaia_dr4_wb.inference.pack import pack_catalog_for_spec
+    from gaia_dr4_wb.likelihood.grid_bspline import build_pure_kepler_6d_gpu_jax
+    from gaia_dr4_wb.likelihood.models import TOTAL_PRIOR_LOG_NORM, build_log_posterior
+    from gaia_dr4_wb.physics.gravity import get_qumond_lut_np
+
+    jax.config.update("jax_enable_x64", True)
+    t0 = time.perf_counter()
+
+    mk_dir = Path("/usr/local/lib/python3.12/site-packages/gaia_dr4_wb/inference/megakernel")
+    so_path = Path("/tmp/libwb_ncu_lineinfo.so")
+    build = meganuts.compile_cuda(
+        mk_dir / "wb_cuda.cu",
+        out_so=so_path,
+        gencodes=(arch,),
+        maxrregcount=None,
+        extra_include_dirs=[mk_dir],
+        extra_flags=["-lineinfo"],
+    )
+    sass_mix = meganuts.dump_sass(so_path, arch=arch)
+
+    cat_p = Path("/tmp/dr4_wb_primary_catalog.parquet")
+    cat_p.write_bytes(catalog_bytes)
+    df = load_catalog(cat_p)
+    spec = RunSpec(name="ncu_profile", likelihood="bspline6d", table_dtype="float32", sampler="local-map")
+    tab6 = build_pure_kepler_6d_gpu_jax(n_orbits=2_097_152, seed=20261204, e_max=0.999)
+    packed = pack_catalog_for_spec(df, spec, precomputed_tab6=tab6)
+    _, lp_u = build_log_posterior(packed, spec)
+    mi = compute_map_and_whitening(lp_u)
+    g_lut = get_qumond_lut_np(1.8, "mls")
+    jax.clear_caches()
+
+    bundle_npz = Path("/tmp/ncu_probe_bundle.npz")
+    np.savez(
+        bundle_npz,
+        n_real=np.int64(packed["n_real"]),
+        vp_np=packed["vp_np"],
+        vt_np=packed["vt_np"],
+        si_np=packed["si_np"],
+        an_np=packed["an_np"],
+        sa_np=packed["sa_np"],
+        pb_np=packed["pb_np"],
+        cid_np=packed["cid_np"],
+        pp6_T_np=packed["pp6_T_np"],
+        zp5_np=packed["zp5_np"],
+        pt_sym_np=packed["pt_sym_np"],
+        zt_sym_np=packed["zt_sym_np"],
+        surv_frac_np=packed["surv_frac_np"],
+        u_map=mi["u_map"],
+        L_chol=mi["L_chol"],
+        g_lut=g_lut,
+        prior_norm=np.float64(TOTAL_PRIOR_LOG_NORM),
+    )
+
+    target_py = Path("/tmp/ncu_target_one_launch.py")
+    target_py.write_text(
+        "import numpy as np\n"
+        "from pathlib import Path\n"
+        "from gaia_dr4_wb.inference.megakernel import WbCudaMegakernel\n"
+        f"d = dict(np.load({str(bundle_npz)!r}))\n"
+        "d['n_real'] = int(d['n_real'])\n"
+        f"mk = WbCudaMegakernel(Path({str(so_path)!r}), d, d['g_lut'], float(d['prior_norm']), max_scratch_blocks=108)\n"
+        "mk.run_nuts(d['u_map'], d['L_chol'], n_chains=108, n_warmup=2, n_samples=3, seed=42)\n"
+        "mk.close()\n",
+        encoding="utf-8",
+    )
+
+    ncu_report = meganuts.run_ncu_profile(
+        [sys.executable, str(target_py)],
+        kernel_regex="nuts_megakernel",
+        metric_set="full",
+        clock_control="none",
+        launch_count=1,
+        import_source=True,
+    )
+    return {
+        "arch": arch,
+        "container_wall_sec": round(time.perf_counter() - t0, 2),
+        "ptxas": [k.to_dict() for k in build.kernels],
+        "sass": sass_mix,
+        "ncu": ncu_report,
+    }
 
 
 def _run_suite_impl(
@@ -206,11 +311,48 @@ def main(
     n_warmup: int = 40,
     n_samples: int = 200,
     evidence: bool = False,
+    profile_ncu: bool = False,
     max_budget_usd: float = 1.00,
     dry_run: bool = False,
     out_dir: str = "./outputs/dr4_wb",
 ) -> None:
-    """Validate budget locally, dispatch suite to Modal GPU, and write atomic FitResult JSONs locally."""
+    """Validate budget locally, dispatch suite (or `--profile-ncu`) to Modal GPU, and write JSON outputs."""
+    if profile_ncu:
+        rate = GPU_RATES_USD_HR.get(gpu, GPU_RATES_USD_HR["A100-80GB"])
+        est_cost = round((45.0 / 3600.0) * rate, 4)
+        print(f"Mode: Nsight Compute (--profile-ncu) | GPU: {gpu} | Est. cost: ~${est_cost:.4f}")
+        if est_cost > max_budget_usd:
+            raise SystemExit(
+                f"BUDGET GUARD TRIPPED: estimated ${est_cost:.4f} > --max-budget-usd ${max_budget_usd:.2f}"
+            )
+        if dry_run:
+            print("Dry-run complete (zero GPU spend).")
+            return
+        bdir_str = bundle_dir or os.environ.get("GAIA_DR4_BUNDLE_DIR", "")
+        bdir = Path(bdir_str).expanduser() if bdir_str else Path.home() / ".cache" / "silicon-to-sky" / "gaia-dr4-wb"
+        cat_path = bdir / "dr4_wb_primary_catalog.parquet"
+        if not cat_path.exists():
+            raise SystemExit(f"Catalog not found at {cat_path}. Pass --bundle-dir <dir>.")
+        p_fn = profile_ncu_on_a100 if gpu.startswith("A100") else profile_ncu_on_l4
+        prof = p_fn.remote(cat_path.read_bytes())
+        out_path = Path(out_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        target = out_path / f"ncu_profile_{prof['arch']}.json"
+        target.write_text(json.dumps(prof, indent=2) + "\n", encoding="utf-8")
+        for k in prof["ncu"]["kernels"]:
+            print(
+                f"\n[ncu {prof['arch']}] {k['kernel_name'][:64]}\n"
+                f"  DRAM={k['dram_throughput_pct']:.1f}% ({k['memory_bandwidth_gbps']:.1f} GB/s) "
+                f"L1_hit={k['l1_hit_rate_pct']:.1f}% L2_hit={k['l2_hit_rate_pct']:.1f}% "
+                f"SM_compute={k['compute_sm_throughput_pct']:.1f}% IPC={k['executed_ipc_active']:.2f}\n"
+                f"  Occ={k['achieved_occupancy_pct']:.1f}% Warps/sched={k['active_warps_per_scheduler']:.2f} "
+                f"NoEligible={k['no_eligible_warp_pct']:.1f}% Cyc/inst={k['warp_cycles_per_issued_inst']:.2f}"
+            )
+            for adv in k["advisories"][:5]:
+                tag = "local" if adv["is_local_estimate"] else "total"
+                print(f"  OPT ({adv['est_speedup_pct']:5.1f}% {tag:5s}) [{adv['section']}] {adv['message'][:110]}...")
+        print(f"\nSaved Nsight Compute + SASS profile -> {target}")
+        return
     spec_dicts = _expand_suite_specs(suite, n_chains=n_chains, n_warmup=n_warmup, n_samples=n_samples)
     if only:
         want = {x.strip() for x in only.split(",") if x.strip()}

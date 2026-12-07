@@ -297,3 +297,151 @@ def test_logistic_regression_odd_dim_cpu_mirror_and_5gate(tmp_path: Path):
     post_mu = np.mean(ch_cand.reshape(-1, dim), axis=0)
     post_sd = np.std(ch_cand.reshape(-1, dim), axis=0)
     assert np.all(np.abs(post_mu - beta_true) < 3.5 * post_sd)
+
+
+@pytest.mark.contract
+def test_ncu_details_and_sass_parser_and_profile_cli(tmp_path: Path):
+    """Verify `parse_ncu_details`, `parse_sass_instruction_mix`, and `meganuts profile` CLI on real A100 output."""
+    sample_ncu = """[266] python3@127.0.0.1
+  void meganuts::nuts_megakernel<gaia_dr4_wb::GaiaWbV3Model>(T1, int) (108, 1, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 8.0
+    Section: GPU Speed Of Light Throughput
+    ----------------------- ------------- ------------
+    Metric Name               Metric Unit Metric Value
+    ----------------------- ------------- ------------
+    Memory Throughput                   %        30.57
+    DRAM Throughput                     %        29.46
+    Duration                      msecond        42.92
+    L1/TEX Cache Throughput             %        44.30
+    L2 Cache Throughput                 %        33.83
+    Compute (SM) Throughput             %        15.83
+    ----------------------- ------------- ------------
+
+    Section: Compute Workload Analysis
+    -------------------- ----------- ------------
+    Metric Name          Metric Unit Metric Value
+    -------------------- ----------- ------------
+    Executed Ipc Active   inst/cycle         0.61
+    SM Busy                        %        22.94
+    -------------------- ----------- ------------
+
+    Section: Memory Workload Analysis
+    --------------------------- ------------ ------------
+    Metric Name                  Metric Unit Metric Value
+    --------------------------- ------------ ------------
+    Memory Throughput           Gbyte/second       600.68
+    L1/TEX Hit Rate                        %        52.95
+    L2 Hit Rate                            %        66.23
+    --------------------------- ------------ ------------
+
+    Section: Memory Workload Analysis Tables
+    OPT   Est. Speedup: 32.39%
+          The memory access pattern for local stores to L2 might not be optimal. On average, only 1.0 of the 32 bytes
+          transmitted per sector are utilized by each thread. This applies to the 98.9% of sectors missed in L1TEX.
+
+    Section: Scheduler Statistics
+    ---------------------------- ----------- ------------
+    Metric Name                  Metric Unit Metric Value
+    ---------------------------- ----------- ------------
+    No Eligible                            %        84.81
+    Active Warps Per Scheduler          warp         2.00
+    Eligible Warps Per Scheduler        warp         0.17
+    ---------------------------- ----------- ------------
+
+    OPT   Est. Local Speedup: 69.43%
+          Out of the maximum of 16 warps per scheduler, this kernel allocates an average of 2.00 active warps.
+
+    Section: Warp State Statistics
+    ---------------------------------------- ----------- ------------
+    Metric Name                              Metric Unit Metric Value
+    ---------------------------------------- ----------- ------------
+    Warp Cycles Per Issued Instruction             cycle        13.17
+    ---------------------------------------- ----------- ------------
+
+    OPT   Est. Speedup: 49.19%
+          On average, each warp of this kernel spends 6.5 cycles being stalled waiting for a scoreboard dependency.
+
+    Section: Launch Statistics
+    -------------------------------- --------------- ---------------
+    Metric Name                          Metric Unit    Metric Value
+    -------------------------------- --------------- ---------------
+    Registers Per Thread             register/thread             255
+    Static Shared Memory Per Block       Kbyte/block           17.44
+    -------------------------------- --------------- ---------------
+
+    Section: Occupancy
+    ------------------------------- ----------- ------------
+    Metric Name                     Metric Unit Metric Value
+    ------------------------------- ----------- ------------
+    Theoretical Occupancy                     %        12.50
+    Achieved Occupancy                        %        12.46
+    ------------------------------- ----------- ------------
+
+    Section: Source Counters
+    ------------------------- ----------- ------------
+    Metric Name               Metric Unit Metric Value
+    ------------------------- ----------- ------------
+    Branch Efficiency                   %        83.20
+    ------------------------- ----------- ------------
+
+    OPT   Est. Speedup: 40.48%
+          This kernel has uncoalesced global accesses resulting in a total of 1304002120 excessive sectors.
+"""
+    profs = meganuts.parse_ncu_details(sample_ncu)
+    assert len(profs) == 1
+    k = profs[0]
+    assert "nuts_megakernel" in k.kernel_name
+    assert k.grid_size == "108, 1, 1"
+    assert k.duration_ms == pytest.approx(42.92)
+    assert k.memory_throughput_pct == pytest.approx(30.57)
+    assert k.dram_throughput_pct == pytest.approx(29.46)
+    assert k.memory_bandwidth_gbps == pytest.approx(600.68)
+    assert k.l1_hit_rate_pct == pytest.approx(52.95)
+    assert k.l2_hit_rate_pct == pytest.approx(66.23)
+    assert k.compute_sm_throughput_pct == pytest.approx(15.83)
+    assert k.executed_ipc_active == pytest.approx(0.61)
+    assert k.registers_per_thread == 255
+    assert k.static_smem_kb == pytest.approx(17.44)
+    assert k.achieved_occupancy_pct == pytest.approx(12.46)
+    assert k.active_warps_per_scheduler == pytest.approx(2.00)
+    assert k.no_eligible_warp_pct == pytest.approx(84.81)
+    assert k.warp_cycles_per_issued_inst == pytest.approx(13.17)
+    assert len(k.advisories) == 4
+    # Advisories must be sorted highest estimated speedup first
+    assert [a.est_speedup_pct for a in k.advisories] == [69.43, 49.19, 40.48, 32.39]
+    assert k.advisories[0].is_local_estimate is True
+    assert k.advisories[1].is_local_estimate is False
+
+    sample_sass = """
+        /*01a0*/                   LDG.E.SYS R8, [R2] ;
+        /*01b0*/                   DMMA.884 R64, R64, R70, R64 ;
+        /*01c0*/                   DFMA R10, R12, R14, R10 ;
+        /*01d0*/              @P0  STL [R1+0x10], R20 ;
+        /*01e0*/                   LDL R20, [R1+0x10] ;
+    """
+    mix = meganuts.parse_sass_instruction_mix(sample_sass)
+    assert mix["total_instructions"] == 5
+    assert mix["highlights"]["dmma_tensor_core"] == 1
+    assert mix["highlights"]["dfma_fp64"] == 1
+    assert mix["highlights"]["ldg_global_load"] == 1
+    assert mix["highlights"]["stl_local_spill_store"] == 1
+    assert mix["highlights"]["ldl_local_spill_load"] == 1
+
+    # CLI offline parse + usage exit-code check
+    log_p = tmp_path / "ncu_details.txt"
+    log_p.write_text(sample_ncu, encoding="utf-8")
+    p_ok = subprocess.run(
+        [sys.executable, "-m", "meganuts.cli", "profile", "--parse-ncu-log", str(log_p), "--json"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed_cli = json.loads(p_ok.stdout)
+    assert parsed_cli["status"] == "ok"
+    assert parsed_cli["kernels"][0]["memory_bandwidth_gbps"] == pytest.approx(600.68)
+
+    p_err = subprocess.run(
+        [sys.executable, "-m", "meganuts.cli", "profile", "--json"],
+        capture_output=True,
+        text=True,
+    )
+    assert p_err.returncode == 2

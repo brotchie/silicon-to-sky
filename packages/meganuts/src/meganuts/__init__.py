@@ -9,6 +9,14 @@ from .compiler import (
     parse_ptxas_log,
 )
 from .morton import cell_morton_perm, morton_key_2d, morton_sort_nd
+from .profiler import (
+    NcuKernelProfile,
+    NcuOptimizationAdvice,
+    dump_sass,
+    parse_ncu_details,
+    parse_sass_instruction_mix,
+    run_ncu_profile,
+)
 from .verify import (
     c2st_quadratic_auc,
     check_gate1_pointwise,
@@ -25,10 +33,16 @@ __all__ = [
     "__version__",
     "BuildResult",
     "PtxasKernelInfo",
+    "NcuKernelProfile",
+    "NcuOptimizationAdvice",
     "include_dir",
     "compile_cpu",
     "compile_cuda",
     "parse_ptxas_log",
+    "parse_ncu_details",
+    "parse_sass_instruction_mix",
+    "dump_sass",
+    "run_ncu_profile",
     "morton_key_2d",
     "morton_sort_nd",
     "cell_morton_perm",

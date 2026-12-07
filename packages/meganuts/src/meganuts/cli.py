@@ -4,12 +4,14 @@ Subcommands:
   meganuts info [--json]                      Print bundled header path, version & compilers
   meganuts init <dir> [--dim D]               Scaffold a dual CPU/CUDA Model (`model.cuh` + `.cpp`/`.cu`)
   meganuts build <src> [--target cpu|cuda]    Compile a model and parse `ptxas` registers/spills/SMEM
+  meganuts profile [--ncu] [--sass <lib.so>]  Run NVIDIA Nsight Compute (`ncu`) PMU & SASS audit
   meganuts verify <cand.npz> --ref <ref.npz>  Run the fail-closed 5-Gate posterior equivalence audit
 
 Exit codes:
   0  Success / all equivalence gates passed
   2  CLI usage error
   3  Equivalence gate failed (`all_5_gates_pass == False`)
+  5  Missing profiler/compiler binary (`ncu`, `cuobjdump`, `nvcc`)
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import numpy as np
 
 from . import __version__
 from .compiler import compile_cpu, compile_cuda, include_dir
+from .profiler import dump_sass, parse_ncu_details, run_ncu_profile
 from .verify import evaluate_5gate_equivalence
 
 _SCAFFOLD_MODEL = """#pragma once
@@ -77,6 +80,9 @@ def _cmd_info(args: argparse.Namespace) -> int:
         "include_dir": str(include_dir()),
         "cxx": shutil.which("c++") or shutil.which("clang++") or shutil.which("g++"),
         "nvcc": shutil.which("nvcc"),
+        "ncu": shutil.which("ncu") or ("/usr/local/cuda/bin/ncu" if Path("/usr/local/cuda/bin/ncu").exists() else None),
+        "cuobjdump": shutil.which("cuobjdump")
+        or ("/usr/local/cuda/bin/cuobjdump" if Path("/usr/local/cuda/bin/cuobjdump").exists() else None),
     }
     _emit(payload, args.as_json)
     return 0
@@ -102,8 +108,57 @@ def _cmd_build(args: argparse.Namespace) -> int:
         result = compile_cpu(args.src, out_so=args.out)
     else:
         gencodes = tuple(x.strip() for x in args.arch.split(",") if x.strip())
-        result = compile_cuda(args.src, out_so=args.out, gencodes=gencodes, maxrregcount=args.maxrregcount)
+        extra = ["-lineinfo"] if args.lineinfo else None
+        result = compile_cuda(
+            args.src,
+            out_so=args.out,
+            gencodes=gencodes,
+            maxrregcount=args.maxrregcount,
+            extra_flags=extra,
+        )
     _emit(result.to_dict(), args.as_json)
+    return 0
+
+
+def _cmd_profile(args: argparse.Namespace) -> int:
+    target_cmd = list(args.target_cmd or [])
+    if target_cmd and target_cmd[0] == "--":
+        target_cmd = target_cmd[1:]
+
+    if not target_cmd and not args.sass and not args.parse_ncu_log:
+        _emit(
+            {
+                "status": "error",
+                "error": "Provide a target command (`meganuts profile --ncu -- python run.py`), `--sass <lib.so>`, or `--parse-ncu-log <file>`.",
+            },
+            args.as_json,
+        )
+        return 2
+
+    payload: dict[str, Any] = {"status": "ok"}
+    try:
+        if args.sass is not None:
+            payload["sass"] = dump_sass(args.sass, arch=args.sass_arch)
+        if args.parse_ncu_log is not None:
+            txt = Path(args.parse_ncu_log).read_text(encoding="utf-8")
+            payload["kernels"] = [k.to_dict() for k in parse_ncu_details(txt)]
+        if target_cmd:
+            ncu_res = run_ncu_profile(
+                target_cmd,
+                kernel_regex=args.kernel_regex or None,
+                metric_set=args.metric_set,
+                clock_control=args.clock_control,
+                launch_count=args.launch_count,
+                import_source=not args.no_import_source,
+                report_path=args.out_rep,
+                include_source_csv=args.source_sass,
+            )
+            payload.update(ncu_res)
+    except FileNotFoundError as exc:
+        _emit({"status": "error", "error": str(exc)}, args.as_json)
+        return 5
+
+    _emit(payload, args.as_json)
     return 0
 
 
@@ -150,8 +205,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--out", type=Path, default=None)
     p_build.add_argument("--arch", default="sm_80,sm_89", help="Comma-separated CUDA SM targets")
     p_build.add_argument("--maxrregcount", type=int, default=None)
+    p_build.add_argument("--lineinfo", action="store_true", help="Emit CUDA -lineinfo for Nsight Compute PC sampling")
     p_build.add_argument("--json", action="store_true", dest="as_json")
     p_build.set_defaults(handler=_cmd_build)
+
+    p_prof = sub.add_parser(
+        "profile",
+        help="Run NVIDIA Nsight Compute (ncu) hardware PMU & cuobjdump SASS profiling",
+    )
+    p_prof.add_argument("--ncu", action="store_true", help="Run Nsight Compute hardware PMU profiler on target command")
+    p_prof.add_argument("--kernel-regex", default="nuts_megakernel", help="Regex filter for --kernel-name ('' for all)")
+    p_prof.add_argument("--set", dest="metric_set", choices=["full", "detailed", "basic"], default="full")
+    p_prof.add_argument(
+        "--clock-control",
+        choices=["none", "base"],
+        default="none",
+        help="GPU clock locking ('none' required in cloud containers like Modal)",
+    )
+    p_prof.add_argument("--launch-count", type=int, default=1)
+    p_prof.add_argument("--no-import-source", action="store_true")
+    p_prof.add_argument("--source-sass", action="store_true", help="Include per-instruction SASS CSV counters")
+    p_prof.add_argument("--out-rep", type=Path, default=None, help="Optional path to save .ncu-rep report")
+    p_prof.add_argument("--sass", type=Path, default=None, help="Optional .so/.cubin to disassemble with cuobjdump")
+    p_prof.add_argument("--sass-arch", default=None, help="Optional SM arch filter for cuobjdump (e.g. sm_80)")
+    p_prof.add_argument("--parse-ncu-log", type=Path, default=None, help="Offline parse an `ncu --page details` log")
+    p_prof.add_argument("--json", action="store_true", dest="as_json")
+    p_prof.add_argument("target_cmd", nargs=argparse.REMAINDER, help="Command after `--`, e.g. `-- python3 run.py`")
+    p_prof.set_defaults(handler=_cmd_profile)
 
     p_ver = sub.add_parser("verify", help="Run fail-closed 5-Gate equivalence check on posterior draws")
     p_ver.add_argument("candidate_npz", type=Path)

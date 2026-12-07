@@ -36,7 +36,13 @@ modal run runners/modal/run_dr4_wb.py \
   --max-budget-usd 1.00 \
   --out-dir ./outputs/dr4_wb
 
-# 4. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
+# 4. Run full NVIDIA Nsight Compute (ncu) hardware PMU + SASS audit on Modal A100 (~$0.03)
+modal run runners/modal/run_dr4_wb.py \
+  --profile-ncu \
+  --bundle-dir ~/.cache/silicon-to-sky/gaia-dr4-wb \
+  --out-dir ./outputs/dr4_wb
+
+# 5. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
 uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
 ```
 
@@ -47,9 +53,10 @@ uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
 | `--suite` | `primary` | `primary`, `model_b`, `ablations`, `jackknife`, or `all` |
 | `--bundle-dir` | `$GAIA_DR4_BUNDLE_DIR` | Local directory containing `dr4_wb_primary_catalog.parquet` |
 | `--gpu` | `A100-80GB` | Modal GPU tier (`A100-80GB` or `L4`) |
-| `--n-chains` | `216` | Parallel chains for `cuda-megakernel` (`216 × 100 = 21.6k` draws) |
-| `--n-samples` | `100` | Post-warmup draws per chain |
+| `--n-chains` | `108` | Parallel chains for `cuda-megakernel` (`108 × 200 = 21.6k` draws) |
+| `--n-samples` | `200` | Post-warmup draws per chain |
 | `--evidence` | `False` | Also compute 7D Bayes factor `delta_lnz_qumond_minus_newton` on Model A specs |
+| `--profile-ncu` | `False` | Run NVIDIA Nsight Compute (`ncu --set full`) + `cuobjdump` SASS hardware audit |
 | `--max-budget-usd` | `1.00` | Fail-closed budget cap checked locally before spawning any GPU |
 | `--dry-run` | `False` | Print resolved specs and estimated spend without launching Modal |
 | `--out-dir` | `./outputs/dr4_wb` | Local directory where atomic `FitResult` JSONs are written |
