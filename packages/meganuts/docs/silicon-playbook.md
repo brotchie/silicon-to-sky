@@ -56,3 +56,30 @@ Order your engineering work by **ROI × certainty**, testing each lever in isola
 | **Array-of-Structures (`double4` AoS) for per-datum inputs** | `0.94×` regression (`4.51s → 4.80s`) | Striding `32 B` per thread splits 32-lane warp loads across `1,024 B` of cache sectors and fetches unused fields in Pass 0. Keep per-datum arrays in pure Structure-of-Arrays (SoA). |
 | **Sub-Warp 4 (`64 B` sector) stencil vs. 1-thread `MLP = 16`** | `0.93×` regression (`3.08s → 3.30s`) | Assigning 4 lanes to `ot = 0..3` coalesces `64 B` row loads and cuts `DFMA`s `28%`, but drops per-thread load `MLP` `16 → 4`, duplicates per-star headers `4×`, and adds `36` `__shfl_xor_sync` barriers per star. Keep 1 thread/datum with `#pragma unroll` `MLP = 16`. |
 | **Runtime-indexed local arrays (`wa[oa]`) & `__noinline__` worker calls** | `96 B` spills → `32×` L2 sector amplification | Indexing `double w[4]` by non-unrolled `oa` aborts SROA and spills to local memory (`1.0 / 32 B` sector utilization). Use `meganuts::bspline_pick4(oa, wa)` (`0 B` spills) and keep `block_eval_model` `__forceinline__`. |
+| **`float4` (`LDS.128`) gathers in Shared Memory** | `0.85×` regression (`3.27s → 3.83s`, `4.9-way` bank conflict) | Shared Memory has only `32 × 4 B = 128 B/cycle` total bank bandwidth per warp. Gathered `LDS.128` (`16 B` = 4 banks/lane) requests `128` banks/warp (`>= 4` wavefronts guaranteed!). Use planar `float` (`LDS.32`, `2.0-way`) or `float2 + float` (`LDS.64 + LDS.32`, `2.1-way`, `0 B` wasted `.w`). |
+| **Atomic counting-sort scatter (`atomicAdd(&cursor[b], 1)`)** | Scrambles 4D Morton order → `7.9%` L1 hit rate | Concurrent `atomicAdd` across 8 warps randomizes datum order inside buckets, turning per-datum SoA reads into 32-way random gathers. Partition `[0..N)` into 8 contiguous warp slices and rank intra-warp via `__match_any_sync` (`0` atomics, `100%` Morton-monotonic order). |
+
+---
+
+## 3. Dataflow-Inverted Bucket-in-SMEM (`Table-to-Datum` vs. `Datum-to-Tile`) Crossover Law
+
+When global active-tile scratch across `108` blocks exceeds L2 (`108 × 1.6 MB = 173 MB > 40 MB` L2), you can invert dataflow so each SM sorts its `N` items into 4D macro-buckets (`5 × 5 × 20 × 20` = `120.0 KB` dynamic SMEM), contracts each bucket's `4×4` subtiles via `mma.sync` directly into SMEM (`0 B` global `scratch_q4`!), and evaluates the `256`-knot stencil from `19 TB/s` Shared Memory (`V6.2`).
+
+### Measured A100-80GB Head-to-Head (`N = 4,518`, `108 × 200`, `5/5` Gates Passing, `max|ΔLL| = 4.5e-13`)
+
+| Metric (`ncu --set full` + `clock64()`) | V5 (`Table-to-Datum`, Global `scratch_q4`) | V6.2 (`Datum-to-Tile`, `132 KB` SMEM / `60 KB` L1) |
+|---|---:|---:|
+| **Global Scratch VRAM (`108` blocks)** | `2,860 MB` (`26.5 MB/block`) | **`18.5 MB` (`175.6 KB/block`, `154×` smaller!)** |
+| **HBM2e DRAM Bandwidth (`% SOL`)** | `524.0 GB/s` (`25.7%`) | **`148.5–173.4 GB/s` (`7.7–9.0%`, `3.0–3.5×` lower!)** |
+| **L2 Cache Hit Rate** | `66.5%` | **`81.0–81.6%`** |
+| **Executed Active IPC / Cycles per Inst** | `0.67` IPC / `11.91` cyc | **`0.83` IPC (`+23.9%`) / `9.65` cyc (`-19.0%`)** |
+| **Wall Time (`21.6k` / `32.4k` draws)** | **`3.08–3.14s` / `4.30–4.53s`** | `3.27s` (`+4.0%`) / `4.68s` (`+3.4%`) |
+
+### The Exact Crossover Rule
+Let $W_{\text{active}}$ be the single-step deduplicated active stencil footprint (`3,621` `4×4` tiles = **`695 KB`** on Gaia DR4) and $S_{\text{SM}}$ be per-block Shared Memory (`132 KB` with `60 KB` L1 carveout on A100):
+- **Use V5 (`Table-to-Datum` global active-tile scratch)** on HBM GPUs whenever $W_{\text{active}} > 1.5 \, S_{\text{SM}}$ and VRAM permits: partitioning `695 KB` across `120 KB` SMEM slabs evaluates `97.4%` of stars' 256-knot stencils in just **`0.80s` (`24.4%`)**, bit-exact, **but** `+3`-knot cubic B-spline boundary halos force `+21%` extra `DMMA` tile contractions (`4,378` vs. `3,621` tiles/step = `+0.18s`) plus `+0.20s` (`6.0%`) per-step counting sort, roughly canceling the DRAM savings on `2 TB/s` HBM2e.
+- **Use V6.2 (`Datum-to-Tile` Bucket-in-SMEM)** whenever:
+  1. **VRAM or chain count is constrained** (`1,000+` concurrent blocks or `< 4 GB` scratch budget → **`154×` smaller VRAM footprint**),
+  2. **DRAM bandwidth is constrained** (`< 600 GB/s` PCIe/consumer GPUs where V5 saturates DRAM while V6.2 needs only `148–173 GB/s`), or
+  3. **$W_{\text{active}} \le S_{\text{cluster}}$ on Hopper (`sm_90` H100 Distributed SMEM):** A 4-SM Thread Block Cluster (`__cluster_dims__(4)`) exposes **`4 × 228 KB = 912 KB > 695 KB`** of hardware Distributed Shared Memory (`DSMEM`), holding **100% of all `3,621` unique active tiles on-chip with zero halo re-contraction and zero outlier passes**.
+- **Always unlock the `132 KB SMEM / 60 KB L1` tier (`cudaFuncAttributePreferredSharedMemoryCarveout = 68`, `dyn_bytes <= 134,144 B`)** via disjoint-lifetime `union`s (`Stage0SortScratch` unioned inside the `120 KB` stencil slab): expanding L1 from `24 KB → 60 KB` keeps auxiliary tables (`37 KB` active `Z_pure`) L1-resident (`+100–121 ms` measured speedup on A100).
