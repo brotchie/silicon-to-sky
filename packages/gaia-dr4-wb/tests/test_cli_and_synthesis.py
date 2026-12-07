@@ -24,6 +24,9 @@ def test_wb_cli_describe_schema_issues_and_budget_guard():
     assert env.ok is True
     assert env.data["n_catalog_columns"] == 63
     assert "eem2022" in env.data["registered_mass_models"]
+    assert "mond3d_bspline" in env.data["registered_likelihoods"]
+    assert "aqual_mls" in env.data["registered_gravity_theories"]
+    assert "mond_theories_v1p3.json" in env.data["bundled_specs"]
     assert "psis-is" in env.data["registered_samplers"]
 
     r_sch = runner.invoke(app, ["schema", "catalog", "--json"])
@@ -67,4 +70,4 @@ def test_wb_synthesize_bit_identical_sha256_and_csp(tmp_path: Path):
 
     html = (out1 / "index.html").read_text(encoding="utf-8")
     srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', html)
-    assert srcs == ["https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"]
+    assert srcs == []

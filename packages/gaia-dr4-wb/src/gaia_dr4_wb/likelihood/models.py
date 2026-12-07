@@ -81,9 +81,8 @@ def param_names_for_spec(spec: RunSpec) -> tuple[str, ...]:
     return PARAM_NAMES
 
 
-_LOG_NORM_GAUSS = (
-    -0.5 * math.log(2.0 * math.pi * 1.0**2)
-    - 0.5 * math.log(2.0 * math.pi * 0.7**2)
+_LOG_NORM_ASTRO_7P = (
+    -0.5 * math.log(2.0 * math.pi * 0.7**2)
     - 0.5 * math.log(2.0 * math.pi * 1.0**2)
     - 0.5 * math.log(2.0 * math.pi * 0.35**2)
     - 0.5 * math.log(2.0 * math.pi * 0.04**2)
@@ -91,10 +90,11 @@ _LOG_NORM_GAUSS = (
     - 0.5 * math.log(2.0 * math.pi * 0.20**2)
 )
 _LOG_BETA_NORM = -(math.lgamma(1.2) + math.lgamma(6.0) - math.lgamma(7.2))
-TOTAL_PRIOR_LOG_NORM = _LOG_NORM_GAUSS + _LOG_BETA_NORM
+_LOG_NORM_MOND3D_FIXED = _LOG_NORM_ASTRO_7P + _LOG_BETA_NORM
+TOTAL_PRIOR_LOG_NORM = _LOG_NORM_MOND3D_FIXED - 0.5 * math.log(2.0 * math.pi * 1.0**2)
+_LOG_NORM_MODEL_B = _LOG_NORM_MOND3D_FIXED + 4.0 * (-0.5 * math.log(2.0 * math.pi * 0.25**2))
 
-_BOUNDS = [
-    (-0.45, 2.40),
+_ASTRO_BOUNDS_7P: list[tuple[float, float] | None] = [
     (-0.65, 2.85),
     None,
     (-0.58, 0.58),
@@ -103,128 +103,10 @@ _BOUNDS = [
     (0.10, 6.00),
     (0.75, 2.45),
 ]
-
-
-def log_prior_physical(th: jnp.ndarray) -> jnp.ndarray:
-    ag, ae0, aes, be, dm, ftr, fbg, ba = th[0], th[1], th[2], th[3], th[4], th[5], th[6], th[7]
-    lp = TOTAL_PRIOR_LOG_NORM
-    lp = lp - 0.5 * ((ag - 0.5) / 1.0) ** 2
-    lp = lp - 0.5 * ((ae0 - 1.2) / 0.7) ** 2
-    lp = lp - 0.5 * (aes / 1.0) ** 2
-    lp = lp - 0.5 * (be / 0.35) ** 2
-    lp = lp - 0.5 * (dm / 0.04) ** 2
-    ftr_c = jnp.clip(ftr, 1e-12, 1.0 - 1e-12)
-    lp = lp + 0.2 * jnp.log(ftr_c) + 5.0 * jnp.log(1.0 - ftr_c)
-    lp = lp - 0.5 * ((fbg - 1.5) / 1.2) ** 2
-    lp = lp - 0.5 * ((ba - 1.55) / 0.20) ** 2
-    return lp
-
-
-def unconstrained_to_physical_jax(u: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Smooth bijector `u in R^8 -> (theta, log_det_J)` matching exact v1.1 priors."""
-    vals = []
-    ldj = jnp.asarray(0.0, dtype=jnp.float64)
-    for j, bnd in enumerate(_BOUNDS):
-        uj = u[j]
-        if bnd is None:
-            vals.append(uj)
-        else:
-            lo, hi = bnd
-            s = jax.nn.sigmoid(uj)
-            vals.append(lo + (hi - lo) * s)
-            ldj = ldj + math.log(hi - lo) - jax.nn.softplus(-uj) - jax.nn.softplus(uj)
-    return jnp.stack(vals), ldj
-
-
-def physical_to_unconstrained_np(th: np.ndarray) -> np.ndarray:
-    u = np.zeros(8, dtype=np.float64)
-    for j, bnd in enumerate(_BOUNDS):
-        if bnd is None:
-            u[j] = float(th[j])
-        else:
-            lo, hi = bnd
-            p = np.clip((float(th[j]) - lo) / (hi - lo), 1e-7, 1.0 - 1e-7)
-            u[j] = math.log(p / (1.0 - p))
-    return u
-
-
-_BOUNDS_MODEL_B = [
-    (0.65, 1.65),
-    (0.65, 1.65),
-    (0.65, 1.65),
-    (0.65, 1.65),
-    (-0.65, 2.85),
-    None,
-    (-0.58, 0.58),
-    None,
-    (0.0, 1.0),
-    (0.10, 6.00),
-    (0.75, 2.45),
-]
-
-_LOG_NORM_MODEL_B = (
-    4.0 * (-0.5 * math.log(2.0 * math.pi * 0.25**2))
-    - 0.5 * math.log(2.0 * math.pi * 0.7**2)
-    - 0.5 * math.log(2.0 * math.pi * 1.0**2)
-    - 0.5 * math.log(2.0 * math.pi * 0.35**2)
-    - 0.5 * math.log(2.0 * math.pi * 0.04**2)
-    - 0.5 * math.log(2.0 * math.pi * 1.2**2)
-    - 0.5 * math.log(2.0 * math.pi * 0.20**2)
-    + _LOG_BETA_NORM
-)
-
-
-def log_prior_physical_model_b(th: jnp.ndarray) -> jnp.ndarray:
-    """Physical-space log-prior for 11-parameter Model B (4 binned gamma_g + 7 population parameters)."""
-    g0, g1, g2, g3 = th[0], th[1], th[2], th[3]
-    ae0, aes, be, dm, ftr, fbg, ba = th[4], th[5], th[6], th[7], th[8], th[9], th[10]
-    lp = _LOG_NORM_MODEL_B
-    for gk in (g0, g1, g2, g3):
-        lp = lp - 0.5 * ((gk - 1.0) / 0.25) ** 2
-    lp = lp - 0.5 * ((ae0 - 1.2) / 0.7) ** 2
-    lp = lp - 0.5 * (aes / 1.0) ** 2
-    lp = lp - 0.5 * (be / 0.35) ** 2
-    lp = lp - 0.5 * (dm / 0.04) ** 2
-    ftr_c = jnp.clip(ftr, 1e-12, 1.0 - 1e-12)
-    lp = lp + 0.2 * jnp.log(ftr_c) + 5.0 * jnp.log(1.0 - ftr_c)
-    lp = lp - 0.5 * ((fbg - 1.5) / 1.2) ** 2
-    lp = lp - 0.5 * ((ba - 1.55) / 0.20) ** 2
-    return lp
-
-
-def unconstrained_to_physical_model_b_jax(u: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
-    """Smooth bijector `u in R^11 -> (theta_B, log_det_J)` for Model B."""
-    vals = []
-    ldj = jnp.asarray(0.0, dtype=jnp.float64)
-    for j, bnd in enumerate(_BOUNDS_MODEL_B):
-        uj = u[j]
-        if bnd is None:
-            vals.append(uj)
-        else:
-            lo, hi = bnd
-            s = jax.nn.sigmoid(uj)
-            vals.append(lo + (hi - lo) * s)
-            ldj = ldj + math.log(hi - lo) - jax.nn.softplus(-uj) - jax.nn.softplus(uj)
-    return jnp.stack(vals), ldj
-
-
-def physical_to_unconstrained_model_b_np(th: np.ndarray) -> np.ndarray:
-    u = np.zeros(len(_BOUNDS_MODEL_B), dtype=np.float64)
-    for j, bnd in enumerate(_BOUNDS_MODEL_B):
-        if bnd is None:
-            u[j] = float(th[j])
-        else:
-            lo, hi = bnd
-            p = np.clip((float(th[j]) - lo) / (hi - lo), 1e-7, 1.0 - 1e-7)
-            u[j] = math.log(p / (1.0 - p))
-    return u
-
-
-_BOUNDS_MOND3D_FIXED = _BOUNDS[1:]
-_BOUNDS_MOND3D_FREE_A0 = [None, *_BOUNDS[1:]]
-
-_LOG_NORM_MOND3D_FIXED = TOTAL_PRIOR_LOG_NORM - (-0.5 * math.log(2.0 * math.pi * 1.0**2))
-_LOG_NORM_MOND3D_FREE_A0 = _LOG_NORM_MOND3D_FIXED - 0.5 * math.log(2.0 * math.pi * 1.0**2)
+_BOUNDS: list[tuple[float, float] | None] = [(-0.45, 2.40), *_ASTRO_BOUNDS_7P]
+_BOUNDS_MODEL_B: list[tuple[float, float] | None] = [(0.65, 1.65)] * 4 + _ASTRO_BOUNDS_7P
+_BOUNDS_MOND3D_FIXED: list[tuple[float, float] | None] = list(_ASTRO_BOUNDS_7P)
+_BOUNDS_MOND3D_FREE_A0: list[tuple[float, float] | None] = [None, *_ASTRO_BOUNDS_7P]
 
 
 def _biject_u_to_phys(u: jnp.ndarray, bounds: list[tuple[float, float] | None]) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -254,9 +136,17 @@ def _biject_phys_to_u(th: np.ndarray, bounds: list[tuple[float, float] | None]) 
     return u
 
 
-def log_prior_physical_mond3d_fixed(th: jnp.ndarray) -> jnp.ndarray:
-    """7-parameter astrophysical nuisance prior (identical to Model A with fixed gravity theory)."""
-    ae0, aes, be, dm, ftr, fbg, ba = th[0], th[1], th[2], th[3], th[4], th[5], th[6]
+def _log_prior_astro_7p(th_astro: jnp.ndarray) -> jnp.ndarray:
+    """Shared 7-parameter astrophysical nuisance log-prior `(ae0, aes, be, dm, ftr, fbg, ba)`."""
+    ae0, aes, be, dm, ftr, fbg, ba = (
+        th_astro[0],
+        th_astro[1],
+        th_astro[2],
+        th_astro[3],
+        th_astro[4],
+        th_astro[5],
+        th_astro[6],
+    )
     lp = _LOG_NORM_MOND3D_FIXED
     lp = lp - 0.5 * ((ae0 - 1.2) / 0.7) ** 2
     lp = lp - 0.5 * (aes / 1.0) ** 2
@@ -269,14 +159,45 @@ def log_prior_physical_mond3d_fixed(th: jnp.ndarray) -> jnp.ndarray:
     return lp
 
 
+def log_prior_physical(th: jnp.ndarray) -> jnp.ndarray:
+    """Physical-space log-prior for 8-parameter Model A (`alpha_grav` + 7 astrophysical nuisances)."""
+    return _log_prior_astro_7p(th[1:]) - 0.5 * math.log(2.0 * math.pi * 1.0**2) - 0.5 * ((th[0] - 0.5) / 1.0) ** 2
+
+
+def unconstrained_to_physical_jax(u: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Smooth bijector `u in R^8 -> (theta, log_det_J)` for Model A."""
+    return _biject_u_to_phys(u, _BOUNDS)
+
+
+def physical_to_unconstrained_np(th: np.ndarray) -> np.ndarray:
+    return _biject_phys_to_u(th, _BOUNDS)
+
+
+def log_prior_physical_model_b(th: jnp.ndarray) -> jnp.ndarray:
+    """Physical-space log-prior for 11-parameter Model B (4 binned `gamma_g` + 7 population parameters)."""
+    lp = _log_prior_astro_7p(th[4:]) + 4.0 * (-0.5 * math.log(2.0 * math.pi * 0.25**2))
+    for k in range(4):
+        lp = lp - 0.5 * ((th[k] - 1.0) / 0.25) ** 2
+    return lp
+
+
+def unconstrained_to_physical_model_b_jax(u: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
+    """Smooth bijector `u in R^11 -> (theta_B, log_det_J)` for Model B."""
+    return _biject_u_to_phys(u, _BOUNDS_MODEL_B)
+
+
+def physical_to_unconstrained_model_b_np(th: np.ndarray) -> np.ndarray:
+    return _biject_phys_to_u(th, _BOUNDS_MODEL_B)
+
+
+def log_prior_physical_mond3d_fixed(th: jnp.ndarray) -> jnp.ndarray:
+    """7-parameter astrophysical nuisance prior (identical to Model A with fixed 3D gravity theory)."""
+    return _log_prior_astro_7p(th)
+
+
 def log_prior_physical_mond3d_free_a0(th: jnp.ndarray) -> jnp.ndarray:
     """8-parameter prior: unconstrained `log10(a_0 / a_0_fid) ~ N(-0.3, 1.0)` + 7 astrophysical nuisances."""
-    la0 = th[0]
-    return (
-        log_prior_physical_mond3d_fixed(th[1:])
-        - 0.5 * math.log(2.0 * math.pi * 1.0**2)
-        - 0.5 * ((la0 + 0.3) / 1.0) ** 2
-    )
+    return _log_prior_astro_7p(th[1:]) - 0.5 * math.log(2.0 * math.pi * 1.0**2) - 0.5 * ((th[0] + 0.3) / 1.0) ** 2
 
 
 def unconstrained_to_physical_mond3d_fixed_jax(u: jnp.ndarray) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -420,6 +341,7 @@ def build_log_posterior(
                 p_u = eval_pure_bspline_6d_inner_T_vjp(pp6_T, u_par, u_perp, log_sig_u, ae_i, ba, be)
                 p_pure = jnp.maximum(p_u / (v_scale**2), 1e-12)
             elif spec.likelihood == "polar_harmonic":
+                assert polar_tab is not None
                 p_u = eval_polar_harmonic_pure(
                     jnp.asarray(polar_tab["c_polar_pad"]),
                     int(polar_tab["n_r"]),
@@ -436,6 +358,7 @@ def build_log_posterior(
             else:
                 raise ValueError("Model B binned gamma_g supports likelihood='bspline6d' or 'polar_harmonic'")
 
+            assert zp5 is not None
             z_pure = eval_z_pure_bspline_5d(zp5, u_max, log_sig_u, ae_i, ba, be)
             ag_eff = jnp.clip((gammas[3] ** 2 - 1.0) / 0.42, 0.0, 2.0)
             p_trip = jnp.maximum(eval_sym_triple_2d(pt_sym, ag_eff, ae_i), 1e-12)
@@ -479,6 +402,7 @@ def build_log_posterior(
             p_u = eval_pure_bspline_6d_inner_T_vjp(pp6_T, u_par, u_perp, log_sig_u, ae_i, ba, be)
             p_pure = jnp.maximum(p_u / (v_scale**2), 1e-12)
         elif spec.likelihood == "polar_harmonic":
+            assert polar_tab is not None
             p_u = eval_polar_harmonic_pure(
                 jnp.asarray(polar_tab["c_polar_pad"]),
                 int(polar_tab["n_r"]),
@@ -493,6 +417,7 @@ def build_log_posterior(
             )
             p_pure = jnp.maximum(p_u / (v_scale**2), 1e-12)
         else:
+            assert tab_4q is not None
             p_pure = eval_exact_3d_ll(
                 tab_4q,
                 vp,
@@ -510,6 +435,7 @@ def build_log_posterior(
                 interp=spec.gravity_interp,
             )
 
+        assert zp5 is not None
         z_pure = eval_z_pure_bspline_5d(zp5, u_max, log_sig_u, ae_i, ba, be)
         p_trip = jnp.maximum(eval_sym_triple_2d(pt_sym, ag, ae_i), 1e-12)
         z_trip = jnp.clip(eval_sym_triple_2d(zt_sym, ag, ae_i), 0.05, 1.0)

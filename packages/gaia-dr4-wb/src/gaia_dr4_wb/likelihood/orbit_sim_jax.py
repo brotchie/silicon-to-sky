@@ -26,6 +26,7 @@ from scipy.stats import qmc
 
 from ..physics.mond_fields import (
     GravityTheorySpec,
+    InterpFamily,
     algebraic_accel_3d_jax,
     galactic_tidal_coeffs_dimless,
     get_gravity_theory,
@@ -53,7 +54,7 @@ _YOSHIDA_C = (
 _YOSHIDA_D = (_YOSHIDA_W1, _YOSHIDA_W0, _YOSHIDA_W1)
 
 
-def _mi_mond_phi_jax(r: jnp.ndarray, y_en: float, interp: str = "mls") -> jnp.ndarray:
+def _mi_mond_phi_jax(r: jnp.ndarray, y_en: float, interp: InterpFamily = "mls") -> jnp.ndarray:
     """Exact spherical MI-MOND potential `Phi(r) = -(1/r) int_0^1 nu(sqrt((t/r)^4 + y_eN^2)) dt < 0`."""
     gl_x, gl_w = np.polynomial.legendre.leggauss(24)
     t_nodes = jnp.asarray(0.5 * (gl_x + 1.0), dtype=jnp.float64)
@@ -64,7 +65,7 @@ def _mi_mond_phi_jax(r: jnp.ndarray, y_en: float, interp: str = "mls") -> jnp.nd
     return -inv_r * jnp.sum(nu_interp_jax(y, interp=interp) * t_weights, axis=-1)
 
 
-def _isolated_mond_phi_jax(r: jnp.ndarray, interp: str = "mls") -> jnp.ndarray:
+def _isolated_mond_phi_jax(r: jnp.ndarray, interp: InterpFamily = "mls") -> jnp.ndarray:
     """Exact spherical isolated-MOND potential `Phi(r) = int_1^r nu(1/s^2) / s^2 ds` via 32-pt GL in `ln(s)`."""
     gl_x, gl_w = np.polynomial.legendre.leggauss(32)
     gl_x_j = jnp.asarray(gl_x, dtype=jnp.float64)
@@ -333,7 +334,7 @@ def simulate_3d_orbit_library(
     # Scrambled 7D Sobol QMC: (ecc0, omega, Omega, cos_i, view_phi, cos_view_th, init_phase_frac)
     m_pow = int(round(math.log2(n_orbits)))
     if (1 << m_pow) == n_orbits:
-        u_qmc = qmc.Sobol(d=7, scramble=True, seed=seed).random_base2(m=m_pow)
+        u_qmc = qmc.Sobol(d=7, scramble=True, rng=seed).random_base2(m=m_pow)
     else:
         u_qmc = np.random.default_rng(seed).uniform(0.0, 1.0, size=(n_orbits, 7))
 

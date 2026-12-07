@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from importlib import resources as importlib_resources
 from pathlib import Path
 
 import typer
@@ -27,11 +28,36 @@ from ..contracts import (
 from ..inference.backends.local import ESTIMATED_COST_USD_PER_FIT
 from ..inference.profile import profile_kernels
 from ..physics.mass_relations import MASS_MODEL_REGISTRY
+from ..physics.mond_fields import GRAVITY_THEORY_REGISTRY
 from ..synthesis.aggregate import synthesize_results
 
 
 def _pkg_root() -> Path:
     return Path(__file__).resolve().parents[3]
+
+
+def _load_known_issues() -> dict:
+    """Load `KNOWN_ISSUES.json` from bundled wheel resources first, falling back to source checkout."""
+    try:
+        res = importlib_resources.files("gaia_dr4_wb").joinpath("_bundled", "data", "KNOWN_ISSUES.json")
+        if res.is_file():
+            return json.loads(res.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    p = _pkg_root() / "data" / "KNOWN_ISSUES.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"quarantined_items": []}
+
+
+def _list_bundled_specs() -> list[str]:
+    """Return sorted declarative spec filenames from bundled wheel resources or source checkout."""
+    try:
+        res_dir = importlib_resources.files("gaia_dr4_wb").joinpath("_bundled", "specs")
+        if res_dir.is_dir():
+            return sorted(item.name for item in res_dir.iterdir() if item.name.endswith(".json"))
+    except Exception:
+        pass
+    src_dir = _pkg_root() / "specs"
+    return sorted(p.name for p in src_dir.glob("*.json")) if src_dir.exists() else []
 
 
 def register_qa_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope, bool], None]) -> None:
@@ -56,13 +82,15 @@ def register_qa_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope,
                 "wb fit --spec <path> [--backend <name>] [--dry-run] [--max-budget-usd <f>] --json",
                 "wb ablate --suite <path> [--only <names>] [--dry-run] --json",
                 "wb mocks [--true-alpha-grav <f>] --json",
-                "wb profile [--likelihood bspline6d|polar_harmonic|exact3d_qr] --json",
+                "wb profile [--likelihood bspline6d|mond3d_bspline|polar_harmonic|exact3d_qr] --json",
                 "wb verify [--suite oracle|parity|contract|smoke|all] --json",
                 "wb synthesize --results-dir <dir> --out <dir> --json",
             ],
             "registered_mass_models": sorted(MASS_MODEL_REGISTRY.keys()),
-            "registered_likelihoods": ["bspline6d", "polar_harmonic", "exact3d_qr"],
+            "registered_gravity_theories": sorted(GRAVITY_THEORY_REGISTRY.keys()),
+            "registered_likelihoods": ["bspline6d", "mond3d_bspline", "polar_harmonic", "exact3d_qr"],
             "registered_samplers": list(ESTIMATED_COST_USD_PER_FIT.keys()),
+            "bundled_specs": _list_bundled_specs(),
             "estimated_cost_usd_per_fit": ESTIMATED_COST_USD_PER_FIT,
             "n_catalog_columns": len(CATALOG_COLUMNS),
             "active_store": st,
@@ -118,8 +146,7 @@ def register_qa_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope,
     @app.command("issues")
     def issues_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
         """Emit structured red-team log & quarantined items (`data/KNOWN_ISSUES.json`)."""
-        p = _pkg_root() / "data" / "KNOWN_ISSUES.json"
-        data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"quarantined_items": []}
+        data = _load_known_issues()
         emit_envelope(
             CliEnvelope(
                 ok=True, command="wb issues", exit_code=EXIT_OK, provenance={"package_version": __version__}, data=data

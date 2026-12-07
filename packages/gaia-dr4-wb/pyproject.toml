@@ -51,6 +51,18 @@ Issues = "https://github.com/brotchie/silicon-to-sky/issues"
 [project.scripts]
 wb = "gaia_dr4_wb.cli.app:main"
 
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/specs",
+    "/skills",
+    "/README.md",
+    "/AGENTS.md",
+]
+artifacts = [
+    "data/KNOWN_ISSUES.json",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/gaia_dr4_wb"]
 artifacts = [
@@ -59,3 +71,7 @@ artifacts = [
     "src/gaia_dr4_wb/inference/megakernel/*.cpp",
     "src/gaia_dr4_wb/inference/megakernel/README.md",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+"data/KNOWN_ISSUES.json" = "gaia_dr4_wb/_bundled/data/KNOWN_ISSUES.json"
+"specs" = "gaia_dr4_wb/_bundled/specs"
