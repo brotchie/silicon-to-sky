@@ -248,6 +248,7 @@ def build_mond3d_7d_tables(
     gc_orientation: GCOrientation = "all",
     seed: int = 20261207,
     sim_lib: dict[str, Any] | None = None,
+    keep_p7_on_device: bool = False,
 ) -> dict[str, Any]:
     """Build compact `(be, ba)`-innermost 7D `C^2` cubic B-spline `P_T` (~449 MB) & 6D `Z_T` (~12 MB) from 3D orbits."""
     global _SHELL_BUILDER_JIT
@@ -301,10 +302,17 @@ def build_mond3d_7d_tables(
             jnp.asarray(np.log(soa), dtype=jnp.float64),
             jnp.asarray(tw_eff, dtype=jnp.float64),
         )
-        pdf_shells.append(np.asarray(p_s, dtype=np.float32))
+        if keep_p7_on_device:
+            pdf_shells.append(p_s.astype(jnp.float32))
+        else:
+            pdf_shells.append(np.asarray(p_s, dtype=np.float32))
         z_shells.append(np.asarray(z_s, dtype=np.float64))
 
-    p7_t = np.ascontiguousarray(np.stack(pdf_shells, axis=0), dtype=np.float32)  # (7, 13, 5, 84, 84, 7, 5)
+    if keep_p7_on_device:
+        p7_t: Any = jnp.stack(pdf_shells, axis=0)
+        p7_t.block_until_ready()
+    else:
+        p7_t = np.ascontiguousarray(np.stack(pdf_shells, axis=0), dtype=np.float32)  # (7, 13, 5, 84, 84, 7, 5)
     z6_t = np.ascontiguousarray(np.stack(z_shells, axis=0), dtype=np.float64)  # (7, 13, 5, 64, 7, 5)
     return {
         "theory_name": lib["theory_name"],

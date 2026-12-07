@@ -2,6 +2,19 @@
 
 All notable changes to `silicon-to-sky` and its workspace packages are documented here.
 
+## [0.4.0] — `gaia-dr4-wb 1.4.0` (2026-12-07)
+
+### Highlights — 7D MOND CUDA/C++17 Megakernel + Zero-Overhead GPU Startup Path
+- **7D MOND / AQUAL / Modified-Inertia Megakernel (`wb_mond3d_model.cuh`, `wb_mond3d_cpu.cpp`, `wb_mond3d_cuda.cu`):**
+  - Header-only `GaiaWbMond3DModel<bool FREE_A0>` on `<meganuts/meganuts.cuh>` covering both 7D fixed-theory (`FREE_A0=false`, host-precontracted 1D `[9, N]` triples) and 8D continuous `log10(a_0/a_0_fid)` (`FREE_A0=true`, 2-stage empirical whitening) with exact $C^2$ smooth `tanh` clamping matching JAX FP64 (`max |Δlogp| = 3.2e-7–4.5e-6`, `max |Δgrad_z| = 3.0e-7–1.1e-6`).
+  - **All-SMEM 6D `Z_pure` (`7.1 KB` SMEM, `0 B` VRAM)** via global-scalar `u_max` contraction + V5.5 2-tile pipelined FP64 Tensor Cores (`mma.sync.aligned.m8n8k4`) over GPU-transposed `p7_tiled[200655, 9, 7, 16]` + 5D Cell-Morton pair sorting (`morton_sort_wb_mond3d_bundle`).
+  - Scalar-state B-spline refactor cut `eval_datum` register pressure (`spill_st: 504 → 372 B`), achieving **`1,660–2,680 ESS/s`** (`21,600` exact draws in `~8–11s` on A100, `~80×` faster ESS/s than 4-chain JAX A100 NUTS, `~100×` faster on CPU).
+- **GPU-Lifted Pre-NUTS Startup Elimination (6D V5.5 & 7D MOND):**
+  - **GPU HBM2e Tile-Transpose + Zero-Copy `__cuda_array_interface__` Handoff:** Eliminated single-threaded host tile transpose (`~1.5s → 72 ms` for 6D V5.5; **`16.4 ms`** zero-copy from GPU-resident JAX `p7_T` for 7D MOND) + context reuse via `update_data` (`7.7 ms`).
+  - **Zero-JAX-JIT GPU `eval_batch` MAP + Parallel `2D`-Block FD Hessian + Marginal $\ln Z$:** `compute_map_and_whitening_megakernel` (`~2.5s → 139 ms` on 6D V5.5) and `compute_marginal_lnz_megakernel` (`2,048` draws in **`80–92 ms`** on GPU vs. `~10s` in JAX, `0.0000` parity).
+- **Certified Full 12-Spec Gaia DR4 Megakernel Run (`specs/mond_theories_v1p3.json`):**
+  - Switched all 10 `mond3d_*` specs to `cuda-megakernel` (`108 × 200 = 21,600` draws/theory = `259,200` total exact draws), achieving **`12/12` CONVERGED (`0` divergences, `R̂ <= 1.0070`, `ESS = 10,517–21,600`)** in a single Modal A100 run (`$0.29` total incl. cold-start `nvcc` compilation + all 9 3D orbit simulations).
+
 ## [0.3.0] — `gaia-dr4-wb 1.3.0` (2026-12-07)
 
 ### Highlights — Full 3D Non-Keplerian MOND / AQUAL / Modified-Inertia Simulator (Resolves `SCOPE-001`)

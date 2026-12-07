@@ -276,61 +276,83 @@ def _run_suite_impl(
     df = load_catalog(cat_path)
     tab6_cache: dict[float, dict[str, Any]] = {}
     tab3d_cache: dict[tuple[str, float, str, int], dict[str, Any]] = {}
+    mk_cache: dict[Any, Any] = {}
     results: dict[str, str] = {}
 
     from gaia_dr4_wb.likelihood.grid_bspline_3d import build_mond3d_7d_tables
 
-    for raw in spec_dicts:
-        spec = RunSpec.model_validate(raw)
-        tab6_use = None
-        tab3d_use = None
-        if spec.likelihood == "mond3d_bspline":
-            theory = "qumond_mls" if spec.gravity_theory == "scalar_qumond" else spec.gravity_theory
-            key3 = (theory, round(spec.g_ext_over_a0, 4), spec.gc_orientation, spec.mond3d_orbits)
-            if key3 not in tab3d_cache:
-                t_tab = time.perf_counter()
-                tab3d_cache[key3] = build_mond3d_7d_tables(
-                    theory_name=theory,
-                    g_ext_over_a0=spec.g_ext_over_a0,
-                    n_orbits=spec.mond3d_orbits,
-                    e_max=min(spec.e_max, 0.995),
-                    gc_orientation=spec.gc_orientation,
-                    seed=spec.seed,
-                )
-                print(
-                    f"[modal] built 3D MOND 7D table ({theory}, g_e={spec.g_ext_over_a0}, {spec.mond3d_orbits} orb) "
-                    f"in {time.perf_counter() - t_tab:.1f}s (sim={tab3d_cache[key3]['sim_sec']:.1f}s)",
-                    flush=True,
-                )
-            tab3d_use = tab3d_cache[key3]
-        else:
-            if spec.e_max not in tab6_cache:
-                t_tab = time.perf_counter()
-                tab6_cache[spec.e_max] = build_pure_kepler_6d_gpu_jax(
-                    n_orbits=2_097_152, seed=20261204, e_max=spec.e_max
-                )
-                print(
-                    f"[modal] built 6D B-spline table (e_max={spec.e_max}) in {time.perf_counter() - t_tab:.1f}s",
-                    flush=True,
-                )
-            tab6_use = tab6_cache[spec.e_max]
+    def _evict_other_mk(keep_key: Any) -> None:
+        for k in list(mk_cache.keys()):
+            if k != keep_key:
+                ctx = mk_cache.pop(k)
+                if hasattr(ctx, "close"):
+                    ctx.close()
 
-        do_ev = compute_evidence and spec.model_family in ("model_a_alpha_grav", "mond3d_fixed_theory")
-        res = run_fit_from_spec(
-            df,
-            spec,
-            precomputed_tab6=tab6_use,
-            precomputed_tab3d=tab3d_use,
-            compute_evidence=do_ev,
-        )
-        fname = f"{spec.name}_{spec.spec_hash()}.json"
-        results[fname] = res.model_dump_json(indent=2) + "\n"
-        lnz_str = f" lnZ={res.lnz_marginal:.2f}" if res.lnz_marginal is not None else ""
-        print(
-            f"[modal] {spec.name:28s} sampler={spec.sampler:16s} "
-            f"wall={res.wall_sec:6.2f}s{lnz_str} converged={res.gate.converged} verdict={res.verdict}",
-            flush=True,
-        )
+    try:
+        for raw in spec_dicts:
+            spec = RunSpec.model_validate(raw)
+            tab6_use = None
+            tab3d_use = None
+            mk_key: Any = None
+            if spec.likelihood == "mond3d_bspline":
+                theory = "qumond_mls" if spec.gravity_theory == "scalar_qumond" else spec.gravity_theory
+                key3 = (theory, round(spec.g_ext_over_a0, 4), spec.gc_orientation, spec.mond3d_orbits)
+                mk_key = ("mond3d", key3)
+                _evict_other_mk(mk_key)
+                if key3 not in tab3d_cache:
+                    # Free prior GPU 3D table before allocating the next one so peak VRAM stays < 8 GB!
+                    tab3d_cache.clear()
+                    t_tab = time.perf_counter()
+                    tab3d_cache[key3] = build_mond3d_7d_tables(
+                        theory_name=theory,
+                        g_ext_over_a0=spec.g_ext_over_a0,
+                        n_orbits=spec.mond3d_orbits,
+                        e_max=min(spec.e_max, 0.995),
+                        gc_orientation=spec.gc_orientation,
+                        seed=spec.seed,
+                        keep_p7_on_device=(spec.sampler == "cuda-megakernel"),
+                    )
+                    print(
+                        f"[modal] built 3D MOND 7D table ({theory}, g_e={spec.g_ext_over_a0}, {spec.mond3d_orbits} orb) "
+                        f"in {time.perf_counter() - t_tab:.1f}s (sim={tab3d_cache[key3]['sim_sec']:.1f}s)",
+                        flush=True,
+                    )
+                tab3d_use = tab3d_cache[key3]
+            else:
+                mk_key = ("6d", spec.e_max)
+                _evict_other_mk(mk_key)
+                if spec.e_max not in tab6_cache:
+                    t_tab = time.perf_counter()
+                    tab6_cache[spec.e_max] = build_pure_kepler_6d_gpu_jax(
+                        n_orbits=2_097_152, seed=20261204, e_max=spec.e_max
+                    )
+                    print(
+                        f"[modal] built 6D B-spline table (e_max={spec.e_max}) in {time.perf_counter() - t_tab:.1f}s",
+                        flush=True,
+                    )
+                tab6_use = tab6_cache[spec.e_max]
+
+            do_ev = compute_evidence and spec.model_family in ("model_a_alpha_grav", "mond3d_fixed_theory")
+            res = run_fit_from_spec(
+                df,
+                spec,
+                precomputed_tab6=tab6_use,
+                precomputed_tab3d=tab3d_use,
+                compute_evidence=do_ev,
+                mk_cache=mk_cache if spec.sampler == "cuda-megakernel" else None,
+                mk_cache_key=mk_key,
+            )
+            fname = f"{spec.name}_{spec.spec_hash()}.json"
+            results[fname] = res.model_dump_json(indent=2) + "\n"
+            lnz_str = f" lnZ={res.lnz_marginal:.2f}" if res.lnz_marginal is not None else ""
+            print(
+                f"[modal] {spec.name:28s} sampler={spec.sampler:16s} "
+                f"wall={res.wall_sec:6.2f}s{lnz_str} Rhat={res.gate.max_rhat} ESS={res.gate.min_ess_bulk} "
+                f"div={res.gate.n_divergences} converged={res.gate.converged}",
+                flush=True,
+            )
+    finally:
+        _evict_other_mk(None)
 
     return {
         "n_fits": len(results),

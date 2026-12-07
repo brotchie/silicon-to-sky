@@ -64,7 +64,7 @@ def _estimate_conditional_lnz(
     log_det_L = float(np.sum(np.log(np.diag(L_prop))))
     m_pow = max(8, int(round(math.log2(n_draws))))
     n_use = 1 << m_pow
-    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, seed=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
+    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, rng=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
     z_raw = student_t.ppf(u_qmc, df=df)
     u_draws = z_raw @ L_prop.T + u_map
 
@@ -77,7 +77,7 @@ def _estimate_conditional_lnz(
         [np.asarray(lp_batch(jnp.asarray(u_draws[i : i + chunk], dtype=jnp.float64))) for i in range(0, n_use, chunk)]
     )
     log_w = lp_vals - log_q
-    lnz_is = float(logsumexp(log_w) - math.log(n_use))
+    lnz_is = float(np.asarray(logsumexp(log_w)).item()) - math.log(n_use)
     khat = meganuts.psis_khat(log_w)
     return {
         "lnz_is": round(lnz_is, 4),
@@ -115,7 +115,7 @@ def compute_marginal_lnz(
     L_chol: np.ndarray,
     n_draws: int = 2048,
     df: float = 4.0,
-    scale_inflate: float = 1.40,
+    scale_inflate: float = 1.35,
     seed: int = 20261207,
 ) -> dict[str, float]:
     """Compute exact marginal log-evidence `ln Z` for any whitened unconstrained `log_post_u(u)` via Sobol Student-t_6 IS."""
@@ -124,7 +124,7 @@ def compute_marginal_lnz(
     log_det_L = float(np.sum(np.log(np.diag(L_prop))))
     m_pow = max(8, int(round(math.log2(n_draws))))
     n_use = 1 << m_pow
-    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, seed=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
+    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, rng=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
     z_raw = student_t.ppf(u_qmc, df=df)
     u_draws = z_raw @ L_prop.T + np.asarray(u_map, dtype=np.float64)
 
@@ -137,9 +137,51 @@ def compute_marginal_lnz(
         [np.asarray(lp_batch(jnp.asarray(u_draws[i : i + chunk], dtype=jnp.float64))) for i in range(0, n_use, chunk)]
     )
     log_w = lp_vals - log_q
-    lnz_is = float(logsumexp(log_w) - math.log(n_use))
+    lnz_is = float(np.asarray(logsumexp(log_w)).item()) - math.log(n_use)
     khat = meganuts.psis_khat(log_w)
     lp_map = float(log_post_u(jnp.asarray(u_map, dtype=jnp.float64)))
+    lnz_laplace = lp_map + 0.5 * dim * math.log(2.0 * math.pi) + float(np.sum(np.log(np.diag(L_chol))))
+    return {
+        "lnz_is": round(lnz_is, 4),
+        "lnz_laplace": round(lnz_laplace, 4),
+        "psis_khat": round(float(khat), 4),
+        "n_draws": n_use,
+    }
+
+
+def compute_marginal_lnz_megakernel(
+    mk: Any,
+    u_map: np.ndarray,
+    L_chol: np.ndarray,
+    n_draws: int = 2048,
+    df: float = 4.0,
+    scale_inflate: float = 1.35,
+    seed: int = 20261207,
+) -> dict[str, float]:
+    """Compute exact marginal log-evidence `ln Z` via `mk.eval_batch` (~15 ms on GPU for 2,048 draws, zero JAX)."""
+    u_center = np.asarray(u_map, dtype=np.float64)
+    dim = int(len(u_center))
+    L_prop = np.asarray(L_chol, dtype=np.float64) * scale_inflate
+    log_det_L = float(np.sum(np.log(np.diag(L_prop))))
+    m_pow = max(8, int(round(math.log2(n_draws))))
+    n_use = 1 << m_pow
+    u_qmc = np.clip(qmc.Sobol(d=dim, scramble=True, rng=seed).random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
+    z_raw = student_t.ppf(u_qmc, df=df)
+    u_draws = z_raw @ L_prop.T + u_center
+
+    log_q_const = gammaln(0.5 * (df + dim)) - gammaln(0.5 * df) - 0.5 * dim * math.log(df * math.pi) - log_det_L
+    log_q = log_q_const - 0.5 * (df + dim) * np.log1p(np.sum(z_raw * z_raw, axis=-1) / df)
+
+    u_zero = np.zeros(dim, dtype=np.float64)
+    eye_d = np.eye(dim, dtype=np.float64)
+    all_u = np.vstack([u_draws, u_center[None, :]])
+    lp_all, _ = mk.eval_batch(all_u, u_zero, eye_d)
+    lp_vals = lp_all[:n_use]
+    lp_map = float(lp_all[n_use])
+
+    log_w = lp_vals - log_q
+    lnz_is = float(np.asarray(logsumexp(log_w)).item()) - math.log(n_use)
+    khat = meganuts.psis_khat(log_w)
     lnz_laplace = lp_map + 0.5 * dim * math.log(2.0 * math.pi) + float(np.sum(np.log(np.diag(L_chol))))
     return {
         "lnz_is": round(lnz_is, 4),

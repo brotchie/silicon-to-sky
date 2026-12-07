@@ -11,30 +11,38 @@ using namespace gaia_dr4_wb;
 using meganuts::DeviceBuffer;
 
 namespace {
-std::vector<float> build_pp6_tiled_host(const float* pp6_pad12) {
-    std::vector<float> out(static_cast<size_t>(TOTAL_TILES) * P_BE * P_BA * 16);
-    for (int a = 0; a < P_AE; ++a) {
-        for (int s = 0; s < P_SIG; ++s) {
-            for (int tp = 0; tp < NT_V; ++tp) {
-                for (int tt = 0; tt < NT_V; ++tt) {
-                    const size_t tid = ((static_cast<size_t>(a) * P_SIG + s) * NT_V + tp) * NT_V + tt;
-                    float* dst_tile = out.data() + tid * (P_BE * P_BA * 16);
-                    for (int c16 = 0; c16 < 16; ++c16) {
-                        const int p = (tp << 2) + (c16 >> 2);
-                        const int t = (tt << 2) + (c16 & 3);
-                        const size_t cell = ((static_cast<size_t>(a) * P_SIG + s) * P_V + p) * P_V + t;
-                        const float* src_cell = pp6_pad12 + cell * (P_BE * P_BA_PAD);
-                        for (int be = 0; be < P_BE; ++be) {
-                            for (int ba = 0; ba < P_BA; ++ba) {
-                                dst_tile[(be * P_BA + ba) * 16 + c16] = src_cell[be * P_BA_PAD + ba];
-                            }
-                        }
-                    }
-                }
-            }
+__global__ void transpose_pp6_to_tiled_kernel(
+    const float* __restrict__ src_pp6,
+    int ba_stride,
+    float* __restrict__ dst_tiled
+) {
+    const size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t total = static_cast<size_t>(TOTAL_TILES) * 16;
+    if (idx >= total) return;
+
+    const size_t tid = idx >> 4;
+    const int c16 = static_cast<int>(idx & 15);
+    const int tt = static_cast<int>(tid % NT_V);
+    size_t tmp = tid / NT_V;
+    const int tp = static_cast<int>(tmp % NT_V);
+    tmp /= NT_V;
+    const int s = static_cast<int>(tmp % P_SIG);
+    const int a = static_cast<int>(tmp / P_SIG);
+
+    const int p = (tp << 2) + (c16 >> 2);
+    const int t = (tt << 2) + (c16 & 3);
+    const size_t cell = ((static_cast<size_t>(a) * P_SIG + s) * P_V + p) * P_V + t;
+    const float* src_cell = src_pp6 + cell * (P_BE * ba_stride);
+    float* dst_tile = dst_tiled + tid * (P_BE * P_BA * 16) + c16;
+
+    for (int be = 0; be < P_BE; ++be) {
+        const float* srow = src_cell + be * ba_stride;
+        float* drow = dst_tile + be * (P_BA * 16);
+        #pragma unroll
+        for (int ba = 0; ba < P_BA; ++ba) {
+            drow[ba * 16] = srow[ba];
         }
     }
-    return out;
 }
 }  // namespace
 
@@ -50,7 +58,139 @@ struct WbCudaV3Context {
     DeviceBuffer<GaiaWbV3Model::Scratch> d_scratch_pool;
 };
 
+namespace {
+bool upload_pair_data(
+    WbCudaV3Context* ctx,
+    int n_real,
+    double total_prior_log_norm,
+    double sfrac_mean,
+    const double* vp,
+    const double* vt,
+    const double* si,
+    const double* log10_065_an,
+    const double* log_s_k,
+    const double* pb,
+    const int32_t* cid,
+    const double* pt_sym,
+    size_t trip_elems,
+    const double* zt_sym,
+    const double* surv_frac,
+    const double* g_lut
+) {
+    const auto n = static_cast<size_t>(n_real);
+    const size_t trip_cells = P_AG_T * P_AE_T;
+    std::vector<PairD2> tz_soa_d2(trip_elems);
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t k = 0; k < trip_cells; ++k) {
+            const size_t src = i * trip_cells + k;
+            tz_soa_d2[k * n + i] = PairD2{pt_sym[src], zt_sym[src]};
+        }
+    }
+    bool ok = ctx->d_vp.upload(vp, n)
+           && ctx->d_vt.upload(vt, n)
+           && ctx->d_si.upload(si, n)
+           && ctx->d_log10_065_an.upload(log10_065_an, n)
+           && ctx->d_log_s_k.upload(log_s_k, n)
+           && ctx->d_pb.upload(pb, n)
+           && ctx->d_cid.upload(cid, n)
+           && ctx->d_pt_zt_soa_d2.upload(tz_soa_d2.data(), trip_elems)
+           && ctx->d_surv_frac.upload(surv_frac, 16)
+           && ctx->d_g_lut.upload(g_lut, QLUT_N);
+    if (!ok) return false;
+
+    ctx->dev_model.n_data = n_real;
+    ctx->dev_model.total_prior_log_norm = total_prior_log_norm;
+    ctx->dev_model.sfrac_mean = sfrac_mean;
+    ctx->dev_model.vp_arr = ctx->d_vp.data();
+    ctx->dev_model.vt_arr = ctx->d_vt.data();
+    ctx->dev_model.si_arr = ctx->d_si.data();
+    ctx->dev_model.log10_065_an_arr = ctx->d_log10_065_an.data();
+    ctx->dev_model.log_s_k_arr = ctx->d_log_s_k.data();
+    ctx->dev_model.pb_arr = ctx->d_pb.data();
+    ctx->dev_model.cid_arr = ctx->d_cid.data();
+    ctx->dev_model.pt_sym = nullptr;
+    ctx->dev_model.zt_sym = nullptr;
+    ctx->dev_model.pt_zt_interleaved = nullptr;
+    ctx->dev_model.pt_zt_soa_d2 = ctx->d_pt_zt_soa_d2.data();
+    ctx->dev_model.surv_frac = ctx->d_surv_frac.data();
+    ctx->dev_model.g_lut = ctx->d_g_lut.data();
+    return true;
+}
+}  // namespace
+
 extern "C" {
+
+void* wb_v3_cuda_ctx_create_ex(
+    int n_real,
+    double total_prior_log_norm,
+    double sfrac_mean,
+    const double* vp,
+    const double* vt,
+    const double* si,
+    const double* log10_065_an,
+    const double* log_s_k,
+    const double* pb,
+    const int32_t* cid,
+    const float* pp6_src,
+    size_t pp6_floats,
+    int pp6_ba_stride,
+    int pp6_is_device_ptr,
+    const double* zp5_T,
+    size_t zp5_elems,
+    const double* pt_sym,
+    size_t trip_elems,
+    const double* zt_sym,
+    const double* surv_frac,
+    const double* g_lut,
+    int max_scratch_blocks
+) {
+    auto* ctx = new WbCudaV3Context();
+
+    // GPU-side tile transpose directly in HBM2e (~0.6 ms vs ~1.2s single-threaded host transpose!)
+    DeviceBuffer<float> d_pp6_tmp;
+    const float* d_pp6_src = nullptr;
+    if (pp6_is_device_ptr) {
+        d_pp6_src = pp6_src;
+    } else {
+        if (!d_pp6_tmp.upload(pp6_src, pp6_floats)) {
+            delete ctx;
+            return nullptr;
+        }
+        d_pp6_src = d_pp6_tmp.data();
+    }
+
+    const size_t tiled_floats = static_cast<size_t>(TOTAL_TILES) * P_BE * P_BA * 16;
+    if (!ctx->d_pp6_tiled.allocate(tiled_floats)
+        || !ctx->d_zp5_T.upload(zp5_T, zp5_elems)
+        || !ctx->d_scratch_pool.allocate(static_cast<size_t>(max_scratch_blocks))) {
+        delete ctx;
+        return nullptr;
+    }
+
+    const int threads = 256;
+    const int blocks = static_cast<int>((static_cast<size_t>(TOTAL_TILES) * 16 + threads - 1) / threads);
+    transpose_pp6_to_tiled_kernel<<<blocks, threads>>>(d_pp6_src, pp6_ba_stride, ctx->d_pp6_tiled.data());
+    if (cudaGetLastError() != cudaSuccess) {
+        delete ctx;
+        return nullptr;
+    }
+
+    if (!upload_pair_data(
+            ctx, n_real, total_prior_log_norm, sfrac_mean,
+            vp, vt, si, log10_065_an, log_s_k, pb, cid,
+            pt_sym, trip_elems, zt_sym, surv_frac, g_lut)) {
+        delete ctx;
+        return nullptr;
+    }
+
+    ctx->max_scratch_blocks = max_scratch_blocks;
+    ctx->dev_model.pp6_pad12_f4 = nullptr;
+    ctx->dev_model.pp6_tiled = ctx->d_pp6_tiled.data();
+    ctx->dev_model.zp5_T = ctx->d_zp5_T.data();
+
+    cudaDeviceSynchronize();
+    return static_cast<void*>(ctx);
+}
 
 void* wb_v3_cuda_ctx_create(
     int n_real,
@@ -74,61 +214,42 @@ void* wb_v3_cuda_ctx_create(
     const double* g_lut,
     int max_scratch_blocks
 ) {
-    auto* ctx = new WbCudaV3Context();
-    const auto n = static_cast<size_t>(n_real);
-    const size_t trip_cells = P_AG_T * P_AE_T;
+    return wb_v3_cuda_ctx_create_ex(
+        n_real, total_prior_log_norm, sfrac_mean,
+        vp, vt, si, log10_065_an, log_s_k, pb, cid,
+        pp6_pad12, pp6_pad12_floats, P_BA_PAD, 0,
+        zp5_T, zp5_elems, pt_sym, trip_elems, zt_sym, surv_frac, g_lut, max_scratch_blocks
+    );
+}
 
-    auto pp6_tiled = build_pp6_tiled_host(pp6_pad12);
-    std::vector<PairD2> tz_soa_d2(trip_elems);
-    for (size_t i = 0; i < n; ++i) {
-        for (size_t k = 0; k < trip_cells; ++k) {
-            const size_t src = i * trip_cells + k;
-            tz_soa_d2[k * n + i] = PairD2{pt_sym[src], zt_sym[src]};
-        }
+int wb_v3_cuda_ctx_update_data(
+    void* handle,
+    int n_real,
+    double total_prior_log_norm,
+    double sfrac_mean,
+    const double* vp,
+    const double* vt,
+    const double* si,
+    const double* log10_065_an,
+    const double* log_s_k,
+    const double* pb,
+    const int32_t* cid,
+    const double* pt_sym,
+    size_t trip_elems,
+    const double* zt_sym,
+    const double* surv_frac,
+    const double* g_lut
+) {
+    auto* ctx = static_cast<WbCudaV3Context*>(handle);
+    if (!ctx) return -2;
+    if (!upload_pair_data(
+            ctx, n_real, total_prior_log_norm, sfrac_mean,
+            vp, vt, si, log10_065_an, log_s_k, pb, cid,
+            pt_sym, trip_elems, zt_sym, surv_frac, g_lut)) {
+        return -1;
     }
-
-    bool ok = ctx->d_vp.upload(vp, n)
-           && ctx->d_vt.upload(vt, n)
-           && ctx->d_si.upload(si, n)
-           && ctx->d_log10_065_an.upload(log10_065_an, n)
-           && ctx->d_log_s_k.upload(log_s_k, n)
-           && ctx->d_pb.upload(pb, n)
-           && ctx->d_cid.upload(cid, n)
-           && ctx->d_pp6_tiled.upload(pp6_tiled.data(), pp6_tiled.size())
-           && ctx->d_zp5_T.upload(zp5_T, zp5_elems)
-           && ctx->d_pt_zt_soa_d2.upload(tz_soa_d2.data(), trip_elems)
-           && ctx->d_surv_frac.upload(surv_frac, 16)
-           && ctx->d_g_lut.upload(g_lut, QLUT_N)
-           && ctx->d_scratch_pool.allocate(static_cast<size_t>(max_scratch_blocks));
-
-    if (!ok) {
-        delete ctx;
-        return nullptr;
-    }
-
-    ctx->max_scratch_blocks = max_scratch_blocks;
-    ctx->dev_model.n_data = n_real;
-    ctx->dev_model.total_prior_log_norm = total_prior_log_norm;
-    ctx->dev_model.sfrac_mean = sfrac_mean;
-    ctx->dev_model.vp_arr = ctx->d_vp.data();
-    ctx->dev_model.vt_arr = ctx->d_vt.data();
-    ctx->dev_model.si_arr = ctx->d_si.data();
-    ctx->dev_model.log10_065_an_arr = ctx->d_log10_065_an.data();
-    ctx->dev_model.log_s_k_arr = ctx->d_log_s_k.data();
-    ctx->dev_model.pb_arr = ctx->d_pb.data();
-    ctx->dev_model.cid_arr = ctx->d_cid.data();
-    ctx->dev_model.pp6_pad12_f4 = nullptr;
-    ctx->dev_model.pp6_tiled = ctx->d_pp6_tiled.data();
-    ctx->dev_model.zp5_T = ctx->d_zp5_T.data();
-    ctx->dev_model.pt_sym = nullptr;
-    ctx->dev_model.zt_sym = nullptr;
-    ctx->dev_model.pt_zt_interleaved = nullptr;
-    ctx->dev_model.pt_zt_soa_d2 = ctx->d_pt_zt_soa_d2.data();
-    ctx->dev_model.surv_frac = ctx->d_surv_frac.data();
-    ctx->dev_model.g_lut = ctx->d_g_lut.data();
-
-    cudaDeviceSynchronize();
-    return static_cast<void*>(ctx);
+    MEGANUTS_CUDA_CHECK(cudaDeviceSynchronize());
+    return 0;
 }
 
 int wb_v3_cuda_eval_batch(
@@ -141,19 +262,27 @@ int wb_v3_cuda_eval_batch(
     double* out_gz
 ) {
     auto* ctx = static_cast<WbCudaV3Context*>(handle);
-    if (!ctx || n_pts > ctx->max_scratch_blocks) return -2;
+    if (!ctx || n_pts <= 0) return -2;
 
+    const int chunk_max = ctx->max_scratch_blocks;
     DeviceBuffer<double> d_z, d_umap, d_L, d_lp, d_gz;
     if (!d_z.upload(z_batch, static_cast<size_t>(n_pts) * WB_DIM)) return -1;
     if (!d_umap.upload(u_map, WB_DIM)) return -1;
     if (!d_L.upload(L_chol, WB_DIM * WB_DIM)) return -1;
     if (!d_lp.allocate(n_pts) || !d_gz.allocate(static_cast<size_t>(n_pts) * WB_DIM)) return -1;
 
-    meganuts::eval_batch_kernel<GaiaWbV3Model><<<n_pts, GaiaWbV3Model::BLOCK_THREADS>>>(
-        ctx->dev_model, n_pts, d_z.data(), d_umap.data(), d_L.data(),
-        ctx->d_scratch_pool.data(), d_lp.data(), d_gz.data()
-    );
-    MEGANUTS_CUDA_CHECK(cudaGetLastError());
+    for (int off = 0; off < n_pts; off += chunk_max) {
+        const int cur = (n_pts - off < chunk_max) ? (n_pts - off) : chunk_max;
+        meganuts::eval_batch_kernel<GaiaWbV3Model><<<cur, GaiaWbV3Model::BLOCK_THREADS>>>(
+            ctx->dev_model, cur,
+            d_z.data() + static_cast<size_t>(off) * WB_DIM,
+            d_umap.data(), d_L.data(),
+            ctx->d_scratch_pool.data(),
+            d_lp.data() + off,
+            d_gz.data() + static_cast<size_t>(off) * WB_DIM
+        );
+        MEGANUTS_CUDA_CHECK(cudaGetLastError());
+    }
     MEGANUTS_CUDA_CHECK(cudaDeviceSynchronize());
 
     if (!d_lp.download(out_lp, n_pts) || !d_gz.download(out_gz, static_cast<size_t>(n_pts) * WB_DIM)) return -1;

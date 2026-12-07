@@ -1,6 +1,6 @@
 {
   "suite_name": "gaia_dr4_wb_mond3d_theories_v1p3",
-  "description": "Full 3D non-Keplerian MOND/AQUAL/MI/tidal multi-theory comparison + continuous a_0 + Galactic-Center quadrupole suite",
+  "description": "Full 3D non-Keplerian MOND/AQUAL/MI/tidal multi-theory comparison + continuous a_0 + Galactic-Center quadrupole suite (meganuts CUDA megakernel, 21.6k draws/fit)",
   "specs": [
     {
       "name": "mond3d_newton",
@@ -9,10 +9,10 @@
       "likelihood": "mond3d_bspline",
       "gravity_theory": "newton",
       "g_ext_over_a0": 0.0,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -22,10 +22,10 @@
       "likelihood": "mond3d_bspline",
       "gravity_theory": "newton_tides",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -36,10 +36,10 @@
       "gravity_theory": "qumond_mls",
       "gravity_interp": "mls",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -50,10 +50,24 @@
       "gravity_theory": "aqual_mls",
       "gravity_interp": "mls",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 80,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
+      "mond3d_orbits": 8192
+    },
+    {
+      "name": "mond3d_aqual_free_a0",
+      "description": "Continuous log10(a_0 / a_0_fid) posterior under full 3D nonlinear AQUAL-MLS (reuses aqual_mls GPU context)",
+      "model_family": "mond3d_free_a0",
+      "likelihood": "mond3d_bspline",
+      "gravity_theory": "aqual_mls",
+      "gravity_interp": "mls",
+      "g_ext_over_a0": 1.8,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -64,10 +78,10 @@
       "gravity_theory": "qumond_simple",
       "gravity_interp": "simple",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -78,10 +92,10 @@
       "gravity_theory": "aqual_simple",
       "gravity_interp": "simple",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -92,10 +106,10 @@
       "gravity_theory": "aqual_mls",
       "gravity_interp": "mls",
       "g_ext_over_a0": 2.2,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -106,10 +120,10 @@
       "gravity_theory": "mi_mond",
       "gravity_interp": "mls",
       "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {
@@ -120,24 +134,10 @@
       "gravity_theory": "isolated_mond",
       "gravity_interp": "mls",
       "g_ext_over_a0": 0.0,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 60,
-      "n_samples": 300,
-      "mond3d_orbits": 8192
-    },
-    {
-      "name": "mond3d_aqual_free_a0",
-      "description": "Continuous log10(a_0 / a_0_fid) posterior under full 3D nonlinear AQUAL-MLS",
-      "model_family": "mond3d_free_a0",
-      "likelihood": "mond3d_bspline",
-      "gravity_theory": "aqual_mls",
-      "gravity_interp": "mls",
-      "g_ext_over_a0": 1.8,
-      "sampler": "whitened-nuts",
-      "n_chains": 4,
-      "n_warmup": 120,
-      "n_samples": 400,
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
       "mond3d_orbits": 8192
     },
     {

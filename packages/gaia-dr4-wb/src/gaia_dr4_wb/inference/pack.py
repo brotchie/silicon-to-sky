@@ -116,7 +116,10 @@ def pack_catalog_for_spec(
         "pack_sec": round(time.perf_counter() - t0, 3),
     }
     if tab6 is not None:
-        out["pp6_T_np"] = np.ascontiguousarray(tab6["pdf_pure_6d_pad_T"].astype(td))
+        pp6_raw = tab6["pdf_pure_6d_pad_T"]
+        out["pp6_T_np"] = (
+            pp6_raw if hasattr(pp6_raw, "__cuda_array_interface__") else np.ascontiguousarray(pp6_raw.astype(td))
+        )
         out["zp5_np"] = np.ascontiguousarray(tab6["z_pure_5d_pad"].astype(np.float64))
     if spec.gravity_theory != "scalar_qumond" and not is_mond3d:
         # Provide exact 4096-pt 3D-PDE radial boost LUT for V5.5 CUDA megakernel / scalar template overrides!
@@ -134,7 +137,10 @@ def pack_catalog_for_spec(
             gc_orientation=spec.gc_orientation,
             seed=spec.seed,
         )
-        out["p7_3d_T_np"] = np.ascontiguousarray(tab3d["pdf_3d_7d_T"], dtype=np.float32)
+        p7_raw = tab3d["pdf_3d_7d_T"]
+        out["p7_3d_T_np"] = (
+            p7_raw if hasattr(p7_raw, "__cuda_array_interface__") else np.ascontiguousarray(p7_raw, dtype=np.float32)
+        )
         out["z6_3d_T_np"] = np.ascontiguousarray(tab3d["z_3d_6d_T"], dtype=np.float64)
         out["mond3d_meta"] = {
             "theory_name": tab3d["theory_name"],
