@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 
-from .constants import DAYS_PER_YEAR, EA_SENS_PERIODS_YR, TWO_PI
+from .constants import DAYS_PER_YEAR, EA_SENS_PERIODS_YR, NS_PER_DAY, REF_EPOCH_DAY, TWO_PI
 from .rvs_kernels import student_t_wls
 
 
@@ -168,3 +169,194 @@ def fit_al_epochs(
         out[f"ea_sens_a_{tag}yr_mas"] = float(min(alpha_1sig, 1e4))
 
     return out
+
+
+def combine_fov_ccd_transit(
+    centroid_pos_al: Any,
+    centroid_pos_error_al: Any,
+    obs_time_tcb_ns: Any,
+    scan_pos_angle_deg: Any,
+    used_by_agis_al: Any,
+    parallax_factor_al: float,
+    obs_time_bary_corr_ns: float | None = 0.0,
+    blended: Any = None,
+    multipeak: Any = None,
+    gates: Any = None,
+    g_class: Any = None,
+) -> dict[str, Any] | None:
+    """Combine up to 9 per-CCD Gaia DR4 AL centroid observations into one FoV transit.
+
+    Applies AGIS validity gating (`used_by_agis_al`), 5-MAD / 5-sigma / 0.5-mas single-CCD
+    cosmic-ray outlier clipping (>= 3 CCDs), inverse-variance centroid combination, and
+    bright-star gate-noise protection via the scatter-protected effective error:
+
+        sigma_eff = max(sigma_form, s_CCD / sqrt(N_CCD)).
+
+    Returns `None` if no valid AGIS-accepted CCD observations survive in the transit.
+    """
+    if centroid_pos_al is None or centroid_pos_error_al is None or used_by_agis_al is None:
+        return None
+
+    al_l: list[float] = []
+    err_l: list[float] = []
+    t_l: list[float] = []
+    psi_l: list[float] = []
+    for j in range(len(centroid_pos_al)):
+        if used_by_agis_al[j] and centroid_pos_al[j] is not None and centroid_pos_error_al[j] is not None:
+            a = float(centroid_pos_al[j])
+            e = float(centroid_pos_error_al[j])
+            t = float(obs_time_tcb_ns[j])
+            p_a = float(scan_pos_angle_deg[j])
+            if math.isfinite(a) and math.isfinite(e) and e > 0.0 and math.isfinite(t) and math.isfinite(p_a):
+                al_l.append(a)
+                err_l.append(e)
+                t_l.append(t / NS_PER_DAY)
+                psi_l.append(p_a)
+
+    if not al_l:
+        return None
+
+    al_v = np.asarray(al_l, dtype=np.float64)
+    err_v = np.asarray(err_l, dtype=np.float64)
+    t_v = np.asarray(t_l, dtype=np.float64)
+    psi_v = np.asarray(psi_l, dtype=np.float64)
+
+    # Single-CCD cosmic-ray / glitch clipping inside a transit (>= 3 CCDs)
+    if len(al_v) >= 3:
+        med_c = float(np.median(al_v))
+        mad_c = float(np.median(np.abs(al_v - med_c))) * 1.4826
+        keep_c = np.abs(al_v - med_c) <= max(5.0 * mad_c, 5.0 * float(np.median(err_v)), 0.5)
+        if int(np.sum(keep_c)) >= 2:
+            al_v, err_v, t_v, psi_v = al_v[keep_c], err_v[keep_c], t_v[keep_c], psi_v[keep_c]
+
+    w = 1.0 / (err_v * err_v)
+    wsum = float(np.sum(w))
+    eta = float(np.sum(w * al_v) / wsum)
+    err_form = 1.0 / math.sqrt(wsum)
+    scat_err = float(np.std(al_v, ddof=1)) / math.sqrt(len(al_v)) if len(al_v) > 1 else err_form
+    psi_r = np.deg2rad(psi_v)
+    psi_m = float(np.rad2deg(math.atan2(float(np.mean(np.sin(psi_r))), float(np.mean(np.cos(psi_r))))) % 360.0)
+    bary_d = float(obs_time_bary_corr_ns or 0.0) / NS_PER_DAY
+    t_rel = float(np.mean(t_v)) + bary_d - REF_EPOCH_DAY
+
+    bl_flag = (
+        int(any(bool(x) for x in blended if x is not None))
+        if isinstance(blended, (list, tuple, np.ndarray))
+        else int(bool(blended or 0))
+    )
+    mp_flag = (
+        int(any(bool(x) for x in multipeak if x is not None))
+        if isinstance(multipeak, (list, tuple, np.ndarray))
+        else int(bool(multipeak or 0))
+    )
+    if isinstance(gates, (list, tuple, np.ndarray)):
+        g_ok = [int(x) for x in gates if x is not None]
+        max_gate = max(g_ok) if g_ok else 0
+    else:
+        max_gate = int(gates) if gates is not None else 0
+
+    if isinstance(g_class, (list, tuple, np.ndarray)):
+        gc_ok = [int(x) for x in g_class if x is not None]
+        gcls_val = gc_ok[0] if gc_ok else -1
+    else:
+        gcls_val = int(g_class) if g_class is not None else -1
+
+    return {
+        "t_days": t_rel,
+        "psi_deg": psi_m,
+        "pf": float(parallax_factor_al),
+        "eta": eta,
+        "sig_form": err_form,
+        "sig_eff": max(err_form, scat_err),
+        "n_ccd": len(al_v),
+        "blended": bl_flag,
+        "multipeak": mp_flag,
+        "gate": max_gate,
+        "g_class": gcls_val,
+    }
+
+
+def fit_raw_ccd_epochs(
+    transits: list[dict[str, Any]],
+    pair_pa_deg: float | None = None,
+    min_transits: int = 10,
+) -> dict[str, Any] | None:
+    """Combine raw `EpochAstrometryGoldenSample` 9-CCD transits for one star and run `fit_al_epochs`.
+
+    Each entry in `transits` should contain the raw ESA Gaia DR4 per-transit list columns
+    (`centroid_pos_al`, `centroid_pos_error_al`, `obs_time_tcb`, `scan_pos_angle`,
+    `used_by_agis_al`, `parallax_factor_al`, and optional `obs_time_bary_corr`,
+    `blended`, `multipeak`, `gates`, `g_class`).
+    """
+    n_tot_tr = len(transits)
+    t_l: list[float] = []
+    psi_l: list[float] = []
+    pf_l: list[float] = []
+    eta_l: list[float] = []
+    sig_f_l: list[float] = []
+    sig_e_l: list[float] = []
+    n_ccd_l: list[int] = []
+    bl_l: list[int] = []
+    mp_l: list[int] = []
+    gate_l: list[int] = []
+    gcls_l: list[int] = []
+
+    for row in transits:
+        comb = combine_fov_ccd_transit(
+            centroid_pos_al=row.get("centroid_pos_al"),
+            centroid_pos_error_al=row.get("centroid_pos_error_al"),
+            obs_time_tcb_ns=row.get("obs_time_tcb"),
+            scan_pos_angle_deg=row.get("scan_pos_angle"),
+            used_by_agis_al=row.get("used_by_agis_al"),
+            parallax_factor_al=float(row.get("parallax_factor_al", 0.0)),
+            obs_time_bary_corr_ns=row.get("obs_time_bary_corr", 0.0),
+            blended=row.get("blended"),
+            multipeak=row.get("multipeak"),
+            gates=row.get("gates"),
+            g_class=row.get("g_class"),
+        )
+        if comb is None:
+            continue
+        t_l.append(float(comb["t_days"]))
+        psi_l.append(float(comb["psi_deg"]))
+        pf_l.append(float(comb["pf"]))
+        eta_l.append(float(comb["eta"]))
+        sig_f_l.append(float(comb["sig_form"]))
+        sig_e_l.append(float(comb["sig_eff"]))
+        n_ccd_l.append(int(comb["n_ccd"]))
+        bl_l.append(int(comb["blended"]))
+        mp_l.append(int(comb["multipeak"]))
+        gate_l.append(int(comb["gate"]))
+        gcls_l.append(int(comb["g_class"]))
+
+    if len(t_l) < min_transits:
+        return None
+
+    t_a = np.asarray(t_l, dtype=np.float64)
+    order = np.argsort(t_a)
+    fit: dict[str, Any] = fit_al_epochs(
+        t_a[order],
+        np.asarray(psi_l, dtype=np.float64)[order],
+        np.asarray(pf_l, dtype=np.float64)[order],
+        np.asarray(eta_l, dtype=np.float64)[order],
+        np.asarray(sig_f_l, dtype=np.float64)[order],
+        np.asarray(sig_e_l, dtype=np.float64)[order],
+        pair_pa_deg=pair_pa_deg,
+    )
+    gates_arr = np.asarray(gate_l, dtype=np.int32)
+    gcls_arr = np.asarray(gcls_l, dtype=np.int32)
+    vals_gc, cnts_gc = np.unique(gcls_arr, return_counts=True)
+    fit.update(
+        {
+            "ea_n_tot_tr": int(n_tot_tr),
+            "ea_agis_reject_frac": float(1.0 - len(t_l) / max(n_tot_tr, 1)),
+            "ea_mean_ccd_used": float(np.mean(n_ccd_l)),
+            "ea_bl_frac": float(np.mean(bl_l)),
+            "ea_mp_frac": float(np.mean(mp_l)),
+            "ea_n_unique_gates": int(len(np.unique(gates_arr))),
+            "ea_max_gate": int(np.max(gates_arr)),
+            "ea_n_unique_gcls": int(len(vals_gc)),
+            "ea_gcls_mode": int(vals_gc[int(np.argmax(cnts_gc))]),
+        }
+    )
+    return fit

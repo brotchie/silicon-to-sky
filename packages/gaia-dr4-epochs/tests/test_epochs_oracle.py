@@ -9,7 +9,15 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from gaia_dr4_epochs import REF_EPOCH_DAY, extract_epoch_metrics, fit_al_epochs, fit_rv_epochs
+from gaia_dr4_epochs import (
+    NS_PER_DAY,
+    REF_EPOCH_DAY,
+    combine_fov_ccd_transit,
+    extract_epoch_metrics,
+    fit_al_epochs,
+    fit_raw_ccd_epochs,
+    fit_rv_epochs,
+)
 from gaia_dr4_io import LocalNASStore, sid_to_region_prefix
 
 
@@ -120,3 +128,128 @@ def test_extract_epoch_metrics_over_mock_nas_store(tmp_path: Path):
     assert ckpt.exists()
     assert res["source_id"][0].as_py() == sid
     assert res["ea_n_tr"][0].as_py() == n
+
+
+@pytest.mark.oracle
+def test_raw_9ccd_fov_combiner_bright_gate_noise_and_cr_clipping(tmp_path: Path):
+    """Verify 9-CCD FoV transit combination protects against bright-star gate noise, clips CRs, and tracks flags."""
+    rng = np.random.default_rng(789)
+    n_tr = 36
+    sid = (77 << 35) | 123
+    reg = sid_to_region_prefix(sid)[:3]
+
+    # Single-transit unit check: 9 CCDs with 1 cosmic-ray outlier (25 mas) + 1 AGIS-rejected CCD
+    al_9 = [0.02, -0.01, 0.03, -0.02, 25.0, 0.01, -0.03, 0.00, 99.0]
+    err_9 = [0.02] * 9
+    t_9 = [(REF_EPOCH_DAY + 10.0 + 0.0001 * k) * NS_PER_DAY for k in range(9)]
+    psi_9 = [35.0] * 9
+    used_9 = [True, True, True, True, True, True, True, True, False]
+    c0 = combine_fov_ccd_transit(
+        al_9,
+        err_9,
+        t_9,
+        psi_9,
+        used_9,
+        parallax_factor_al=0.4,
+        obs_time_bary_corr_ns=0.0,
+        blended=[False] * 9,
+        multipeak=[False, True] + [False] * 7,
+        gates=[0, 4] + [0] * 7,
+        g_class=[1] * 9,
+    )
+    assert c0 is not None
+    # Rejected CCD (index 8) + 25 mas CR (index 4) excluded -> 7 clean CCDs remain, eta near 0!
+    assert c0["n_ccd"] == 7
+    assert abs(float(c0["eta"])) < 0.03
+    assert c0["multipeak"] == 1 and c0["blended"] == 0 and c0["gate"] == 4 and c0["g_class"] == 1
+
+    # Full-star raw nested-list EpochAstrometryGoldenSample simulation with bright-star gate noise:
+    # formal per-CCD error = 0.02 mas, true intra-transit CCD scatter = 0.09 mas (4.5x underestimated!).
+    # Under sig_form, reduced chi2 >> 2; under sig_eff = max(sig_form, s_ccd/sqrt(N_ccd)), chi2_eff ~ 1!
+    t_rel_days = np.sort(rng.uniform(-750.0, 750.0, size=n_tr))
+    dt = t_rel_days / 365.25
+    psi_deg = rng.uniform(0.0, 180.0, size=n_tr)
+    pf = rng.uniform(-0.85, 0.85, size=n_tr)
+    eta_true = 12.0 * pf + 18.0 * dt * np.sin(np.deg2rad(psi_deg)) - 9.0 * dt * np.cos(np.deg2rad(psi_deg))
+
+    transits = []
+    for i in range(n_tr):
+        # 9 CCD measurements with 4.5x bright-star gate scatter around true AL position
+        ccd_vals = eta_true[i] + rng.normal(0.0, 0.09, size=9)
+        if i % 9 == 0:
+            ccd_vals[3] += 18.0  # inject single-CCD cosmic ray
+        transits.append(
+            {
+                "obs_time_tcb": [float((REF_EPOCH_DAY + t_rel_days[i]) * NS_PER_DAY)] * 9,
+                "obs_time_bary_corr": 0.0,
+                "scan_pos_angle": [float(psi_deg[i])] * 9,
+                "parallax_factor_al": float(pf[i]),
+                "centroid_pos_al": ccd_vals.tolist(),
+                "centroid_pos_error_al": [0.02] * 9,
+                "used_by_agis_al": [True] * 9,
+                "blended": [i < 2] + [False] * 8,
+                "multipeak": [i < 3] + [False] * 8,
+                "gates": [4 if i % 2 == 0 else 7] + [0] * 8,
+                "g_class": [0] * 9,
+            }
+        )
+    # Add 2 fully AGIS-rejected transits to verify ea_agis_reject_frac
+    for _ in range(2):
+        transits.append(
+            {
+                "obs_time_tcb": [float(REF_EPOCH_DAY * NS_PER_DAY)] * 9,
+                "obs_time_bary_corr": 0.0,
+                "scan_pos_angle": [45.0] * 9,
+                "parallax_factor_al": 0.0,
+                "centroid_pos_al": [0.0] * 9,
+                "centroid_pos_error_al": [0.02] * 9,
+                "used_by_agis_al": [False] * 9,
+                "blended": [False] * 9,
+                "multipeak": [False] * 9,
+                "gates": [0] * 9,
+                "g_class": [0] * 9,
+            }
+        )
+
+    fit = fit_raw_ccd_epochs(transits, pair_pa_deg=60.0)
+    assert fit is not None
+    assert fit["ea_n_tr"] == n_tr
+    assert fit["ea_n_tot_tr"] == n_tr + 2
+    assert abs(fit["ea_agis_reject_frac"] - (2.0 / (n_tr + 2))) < 1e-12
+    assert abs(fit["ea_plx_fit"] - 12.0) < 0.08
+    # Gate-noise protection check: formal rchi2 inflated >> 2, effective rchi2 restored near 1!
+    assert fit["ea_rchi2_form"] > 5.0
+    assert 0.4 < fit["ea_rchi2_eff"] < 2.2
+    assert abs(fit["ea_bl_frac"] - (2.0 / n_tr)) < 1e-12
+    assert abs(fit["ea_mp_frac"] - (3.0 / n_tr)) < 1e-12
+    assert fit["ea_n_unique_gates"] == 2 and fit["ea_max_gate"] == 7
+    assert np.isfinite(fit["ea_pa_align_ratio"])
+
+    # Verify auto-detection inside extract_epoch_metrics over a nested-list raw DR4 mock NAS store
+    d = tmp_path / "epoch_astrometry" / f"region={reg}"
+    d.mkdir(parents=True)
+    tbl = pa.table(
+        {
+            "source_id": pa.array([sid] * len(transits), type=pa.int64()),
+            "obs_time_tcb": pa.array([tr["obs_time_tcb"] for tr in transits], type=pa.list_(pa.float64())),
+            "obs_time_bary_corr": pa.array([tr["obs_time_bary_corr"] for tr in transits], type=pa.float64()),
+            "scan_pos_angle": pa.array([tr["scan_pos_angle"] for tr in transits], type=pa.list_(pa.float64())),
+            "parallax_factor_al": pa.array([tr["parallax_factor_al"] for tr in transits], type=pa.float64()),
+            "centroid_pos_al": pa.array([tr["centroid_pos_al"] for tr in transits], type=pa.list_(pa.float64())),
+            "centroid_pos_error_al": pa.array(
+                [tr["centroid_pos_error_al"] for tr in transits], type=pa.list_(pa.float64())
+            ),
+            "used_by_agis_al": pa.array([tr["used_by_agis_al"] for tr in transits], type=pa.list_(pa.bool_())),
+            "blended": pa.array([tr["blended"] for tr in transits], type=pa.list_(pa.bool_())),
+            "multipeak": pa.array([tr["multipeak"] for tr in transits], type=pa.list_(pa.bool_())),
+            "gates": pa.array([tr["gates"] for tr in transits], type=pa.list_(pa.int32())),
+            "g_class": pa.array([tr["g_class"] for tr in transits], type=pa.list_(pa.int32())),
+        }
+    )
+    pq.write_table(tbl, d / "part_raw.parquet")
+    store = LocalNASStore(tmp_path)
+    out_tbl = extract_epoch_metrics(store, [sid], kind="ea", pair_pa_map={sid: 60.0})
+    assert out_tbl.num_rows == 1
+    assert out_tbl["ea_n_tr"][0].as_py() == n_tr
+    assert out_tbl["ea_max_gate"][0].as_py() == 7
+    assert np.isclose(out_tbl["ea_rchi2_eff"][0].as_py(), fit["ea_rchi2_eff"], rtol=1e-12)

@@ -209,3 +209,101 @@ def test_cpp_cpu_nuts_and_wb_ablate_execute_and_resume(tmp_path: Path):
     assert r2.exit_code == 0, r2.stdout
     d2 = json.loads(r2.stdout)["data"]
     assert d2["completed"] == [] and d2["resumed"] == ["s1", "s2"]
+
+
+@pytest.mark.oracle
+def test_null_control_calibration_and_close_pair_blending_audit():
+    """Verify Gaia DR4 null-control calibration (bright gate noise, faint RVS) and close-pair blending audit."""
+    import pandas as pd
+    from gaia_dr4_wb.catalog import (
+        audit_close_pair_blending,
+        calibrate_null_controls,
+        lookup_magnitude_thresholds,
+    )
+
+    rng = np.random.default_rng(2026)
+    n_cal = 120
+    sids = np.arange(1, n_cal + 1, dtype=np.int64)
+    g_mag = np.concatenate([rng.uniform(9.0, 11.4, 60), rng.uniform(13.6, 15.5, 60)])
+    is_bright = g_mag < 11.5
+
+    ctrl = pd.DataFrame(
+        {
+            "source_id": sids,
+            "is_clean_single_cal": np.ones(n_cal, dtype=bool),
+            "phot_g_mean_mag": g_mag,
+            "grvs_mag": g_mag,
+            "parallax": np.full(n_cal, 10.0),
+            "pmra": np.full(n_cal, 20.0),
+            "pmdec": np.full(n_cal, -15.0),
+            "radial_velocity": np.full(n_cal, 5.0),
+        }
+    )
+    rv = pd.DataFrame(
+        {
+            "source_id": sids,
+            "rv_n_good": np.full(n_cal, 15),
+            "rv_n_good_b0": np.full(n_cal, 14),
+            "rv_t4_excess": np.where(is_bright, rng.uniform(0.10, 0.30, n_cal), rng.uniform(0.40, 0.90, n_cal)),
+            "rv_t4_excess_b0": np.where(is_bright, rng.uniform(0.10, 0.30, n_cal), rng.uniform(0.40, 0.90, n_cal)),
+            "rv_slope_snr": rng.uniform(0.2, 2.5, n_cal),
+            "rv_t4_rchi2": np.where(is_bright, 0.80, 2.40),
+            "rv_sens_k_100d": np.full(n_cal, 0.5),
+            "rv_med": 5.0 + rng.normal(0.0, 0.05, n_cal),
+            "rv_n_bit62_rej": np.where(sids <= 5, 1, 0),
+        }
+    )
+    ea = pd.DataFrame(
+        {
+            "source_id": sids,
+            "ea_n_tr": np.full(n_cal, 40),
+            "ea_rchi2_form": np.where(is_bright, 1.45, 1.01),
+            "ea_rchi2_eff": np.full(n_cal, 0.995),
+            "ea_t4_excess": rng.uniform(0.15, 0.40, n_cal),
+            "ea_acc_snr_t4": rng.uniform(0.3, 2.6, n_cal),
+            "ea_wrms_eff_mas": np.full(n_cal, 0.06),
+            "ea_sens_a_3p0yr_mas": np.full(n_cal, 0.012),
+            "ea_plx_fit": 10.0 + rng.normal(0.0, 0.01, n_cal),
+            "ea_pmra_fit": 20.0 + rng.normal(0.0, 0.01, n_cal),
+            "ea_pmdec_fit": -15.0 + rng.normal(0.0, 0.01, n_cal),
+        }
+    )
+
+    cal = calibrate_null_controls(ctrl, rv, ea, min_bin_count=20)
+    assert cal["parity_fullsky"]["n_cal_ea"] == n_cal
+    assert cal["parity_fullsky"]["n_bit62_epochs_rejected_ctrl"] == 5
+    assert cal["parity_fullsky"]["plx_diff_mad_mas"] < 0.03
+
+    # Bright bin captures formal chi2_form inflation (1.45) restored by sig_eff (0.995)
+    ea_bright = cal["ea_cal_by_g"][0]
+    assert ea_bright["rchi2_form_med"] > 1.4 and abs(ea_bright["rchi2_eff_med"] - 0.995) < 1e-6
+    # Faint RVS bin captures error underestimation > 1.6x
+    rv_faint = cal["rv_cal_by_grvs"][-1]
+    assert rv_faint["err_inflate"] > 1.6
+
+    # Magnitude threshold lookup returns higher Q98 threshold for faint RVS stars than bright stars
+    th = lookup_magnitude_thresholds(
+        np.array([10.5, 14.5]), cal["rv_cal_by_grvs"], lo_key="grvs_lo", hi_key="grvs_hi", col="t4_exc_q98"
+    )
+    assert th[1] > th[0] + 0.3
+
+    # Close-pair blending audit detects anisotropy + multipeak excess at theta < 5" vs isotropic plateau >= 5"
+    pairs = pd.DataFrame(
+        {
+            "theta_arcsec": np.concatenate([np.full(30, 2.5), np.full(30, 8.0)]),
+            "ea_pa_align_ratio_1": np.concatenate([np.full(30, 0.87), np.full(30, 1.00)]),
+            "ea_pa_align_ratio_2": np.concatenate([np.full(30, 0.88), np.full(30, 0.998)]),
+            "ea_mp_frac_1": np.concatenate([np.full(30, 0.25), np.zeros(30)]),
+            "ea_mp_frac_2": np.concatenate([np.full(30, 0.15), np.zeros(30)]),
+            "ea_bl_frac_1": np.concatenate([np.full(30, 0.10), np.zeros(30)]),
+            "ea_bl_frac_2": np.zeros(60),
+            "ea_scan_harm_r2_1": np.concatenate([np.full(30, 0.22), np.full(30, 0.04)]),
+            "ea_scan_harm_r2_2": np.concatenate([np.full(30, 0.20), np.full(30, 0.04)]),
+        }
+    )
+    audit = audit_close_pair_blending(pairs)
+    assert len(audit) == 2
+    assert audit[0]["theta_lo_arcsec"] == 2.0 and audit[0]["pa_align_ratio_med"] < 0.90
+    assert audit[0]["multipeak_any_frac"] == 1.0
+    assert audit[1]["theta_lo_arcsec"] == 7.0 and abs(float(audit[1]["pa_align_ratio_med"]) - 1.0) < 0.01
+    assert audit[1]["multipeak_any_frac"] == 0.0

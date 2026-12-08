@@ -12,6 +12,8 @@ Catalog-level Gaia summary statistics (`ruwe`, `radial_velocity_error`) compress
 
 `gaia-dr4-epochs` operates directly on raw Gaia DR4 per-transit time series (`EpochAstrometryGoldenSample` and `RvsEpochParametersSingle`) with **pure NumPy/SciPy and zero JAX/GPU dependencies**:
 
+- **Raw 9-CCD → FoV Transit Combiner (`combine_fov_ccd_transit`, `fit_raw_ccd_epochs`):**
+  - Operates directly on nested-list raw ESA Gaia DR4 `EpochAstrometryGoldenSample` transits with `used_by_agis_al` gating, 5-MAD single-CCD cosmic-ray clipping, bright-star gate-noise protection $\sigma_{\mathrm{eff}} = \max(\sigma_{\mathrm{form}},\, s_{\mathrm{CCD}}/\sqrt{N_{\mathrm{CCD}}})$, and gate/window/multipeak/blended telemetry (see [`docs/gaia-dr4-epoch-systematics.md`](../../docs/gaia-dr4-epoch-systematics.md)).
 - **Raw AGIS Along-Scan (AL) Astrometry (`fit_al_epochs`):**
   - Exact 5-parameter single-star WLS (`Δα*`, `Δδ`, `ϖ`, `μ_α*`, `μ_δ`) under both formal CCD errors and inflated effective errors.
   - Heavy-tailed **Student-$t$ ($\nu = 4$) IRLS** 5-parameter and 7-parameter (`+ ä_α*, ä_δ` orbital acceleration) fits immune to isolated outlier transits (`ea_t4_excess`, `ea_acc_snr_t4`).

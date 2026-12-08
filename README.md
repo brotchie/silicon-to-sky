@@ -51,5 +51,6 @@ uv run wb describe --json
   - Banik & Zhao (2018, Table 3) & Milgrom (2010) QUMOND / 3D nonlinear AQUAL PDE benchmark (`0.000%–0.005%` match): [`replications/banik_zhao_2018/`](replications/banik_zhao_2018/) ([`docs/external-mond-benchmark.md`](docs/external-mond-benchmark.md))
   - Hwang, Ting & Zakamska (2022, MNRAS 512, 3383) & Hwang et al. (2022, ApJL 933, L32) wide-binary eccentricity & twin-binary replication (`N = 77,487`, `10.3×–123.5×` A100 ESS/s vs. `BlackJAX`/`NumPyro`, 5-gate equivalence): [`replications/hwang_2022_eccentricity/`](replications/hwang_2022_eccentricity/)
   - Banik et al. (2024, MNRAS 527, 4573) vs. Chae (2023, ApJ 952, 128; 2024, ApJ 960, 114, Zenodo `8416435`) side-by-side Gaia DR3 wide-binary gravity replication + 3D nonlinear AQUAL-MLS positive/negative controls (`345,600` A100 draws, `0` divergences, `NumPyro` parity to `0.003`): [`replications/dr3_banik24_vs_chae24/`](replications/dr3_banik24_vs_chae24/)
+- Gaia DR4 Raw-CCD & Epoch RVS Instrumental Systematics: [`docs/gaia-dr4-epoch-systematics.md`](docs/gaia-dr4-epoch-systematics.md)
 - Scientific & Bayesian HPC Credibility Checklist: [`docs/credibility-and-validation-checklist.md`](docs/credibility-and-validation-checklist.md)
 - Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)
