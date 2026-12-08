@@ -88,7 +88,14 @@ class BundleStore:
     ) -> pa.Table:
         fname = "stage2_ea_metrics.parquet" if kind == "ea" else "stage2_rv_metrics.parquet"
         path = self.get_asset_path(fname)
-        tbl = pq.read_table(path, columns=columns)
+        if columns is not None:
+            avail = set(pq.read_schema(path).names)
+            cols = [c for c in columns if c in avail]
+            if "source_id" in avail and "source_id" not in cols:
+                cols = ["source_id", *cols]
+            tbl = pq.read_table(path, columns=cols or None)
+        else:
+            tbl = pq.read_table(path)
         if "source_id" in tbl.column_names and source_ids:
             sid_set = pa.array([int(s) for s in source_ids], type=pa.int64())
             return tbl.filter(pa.compute.is_in(tbl["source_id"], value_set=sid_set))

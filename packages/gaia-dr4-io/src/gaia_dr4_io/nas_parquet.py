@@ -11,7 +11,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .protocol import EpochKind, StoreStatus
-from .regions import filter_shards_for_sids
+from .regions import filter_shards_for_sids, sid_to_region_prefix
 
 MAX_IO_THREADS = 6
 
@@ -58,10 +58,13 @@ def _read_single_shard_pruned(
     if len(hit_idx) == 0:
         return None
 
-    # Level 4: payload columns + .take()
+    # Level 4: payload columns + .take() (intersect with shard schema so optional columns never fail)
     cols = columns
-    if cols is not None and "source_id" not in cols:
-        cols = ["source_id", *cols]
+    if cols is not None:
+        avail = set(pf.schema_arrow.names)
+        cols = [c for c in cols if c in avail]
+        if "source_id" not in cols:
+            cols = ["source_id", *cols]
     t_pay = pf.read_row_groups(surviving_rgs, columns=cols)
     return t_pay.take(hit_idx)
 
@@ -88,7 +91,7 @@ class LocalNASStore:
         return self.root_dir / candidates[0]
 
     def _source_glob(self) -> str:
-        for rel in ("gaia_source", "source", "GaiaSource"):
+        for rel in ("gaia_source", "source", "GaiaSource", "GaiaSourceWithRv"):
             p = self.root_dir / rel
             if p.exists():
                 return str(p / "**" / "*.parquet")
@@ -97,7 +100,7 @@ class LocalNASStore:
     def status(self) -> StoreStatus:
         tiers: list[str] = []
         for label, rels in [
-            ("gaia_source", ("gaia_source", "source", "GaiaSource")),
+            ("gaia_source", ("gaia_source", "source", "GaiaSource", "GaiaSourceWithRv")),
             ("epoch_astrometry", ("epoch_astrometry", "Golden_sample/EpochAstrometryGoldenSample")),
             ("epoch_radial_velocity", ("epoch_radial_velocity", "Spectroscopy/RvsEpochParametersSingle")),
         ]:
@@ -133,9 +136,21 @@ class LocalNASStore:
         if not base.exists():
             raise FileNotFoundError(f"Epoch directory not found on NAS: {base}")
 
-        all_shards = [str(p) for p in base.rglob("*.parquet")]
-        # Level 1: exact `source_id >> 35` region pruning
-        pruned_shards = [Path(p) for p in filter_shards_for_sids(all_shards, sids)]
+        # Level 1: exact `source_id >> 35` directory pruning BEFORE walking subtrees
+        data_dir = (base / "data") if (base / "data").is_dir() else base
+        prefixes = {sid_to_region_prefix(s) for s in sids}
+        pruned_shards: list[Path] = []
+        region_dirs = [p for p in data_dir.iterdir() if p.is_dir() and p.name.startswith("region=")]
+        if region_dirs:
+            for rdir in sorted(region_dirs):
+                reg = rdir.name[len("region=") :]
+                if any(pref.startswith(reg) for pref in prefixes):
+                    pruned_shards.extend(sorted(rdir.rglob("*.parquet")))
+            # Also include any flat unpartitioned parquet directly in data_dir
+            pruned_shards.extend(sorted(p for p in data_dir.glob("*.parquet")))
+        else:
+            all_shards = [str(p) for p in data_dir.rglob("*.parquet")]
+            pruned_shards = [Path(p) for p in filter_shards_for_sids(all_shards, sids)]
         if not pruned_shards:
             return pa.table({})
 

@@ -67,7 +67,7 @@ def fit_rv_epochs(
     good = base_ok & ((inv64 == 0) | (inv64 == RV_BIT_SOLAR_LIKE_OK))
     n_good = int(np.sum(good))
     n_good_b0 = int(np.sum(good_b0))
-    n_bit62_rejected = int(np.sum(base_ok & ((inv64 & RV_BIT_UNRELIABLE) != 0)))
+    n_bit62_rejected = int(np.sum(base_ok & (inv64 >= 0) & ((inv64 & RV_BIT_UNRELIABLE) != 0)))
 
     vb_good = np.isfinite(vbroad) & np.isfinite(vbroad_err) & (vbroad_err > 0.0) & (vbroad_inv == 0)
     n_vb = int(np.sum(vb_good))

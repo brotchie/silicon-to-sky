@@ -177,7 +177,7 @@ def combine_fov_ccd_transit(
     obs_time_tcb_ns: Any,
     scan_pos_angle_deg: Any,
     used_by_agis_al: Any,
-    parallax_factor_al: float,
+    parallax_factor_al: float | None,
     obs_time_bary_corr_ns: float | None = 0.0,
     blended: Any = None,
     multipeak: Any = None,
@@ -213,7 +213,7 @@ def combine_fov_ccd_transit(
                 t_l.append(t / NS_PER_DAY)
                 psi_l.append(p_a)
 
-    if not al_l:
+    if not al_l or parallax_factor_al is None or not math.isfinite(float(parallax_factor_al)):
         return None
 
     al_v = np.asarray(al_l, dtype=np.float64)
@@ -308,7 +308,7 @@ def fit_raw_ccd_epochs(
             obs_time_tcb_ns=row.get("obs_time_tcb"),
             scan_pos_angle_deg=row.get("scan_pos_angle"),
             used_by_agis_al=row.get("used_by_agis_al"),
-            parallax_factor_al=float(row.get("parallax_factor_al", 0.0)),
+            parallax_factor_al=row.get("parallax_factor_al"),
             obs_time_bary_corr_ns=row.get("obs_time_bary_corr", 0.0),
             blended=row.get("blended"),
             multipeak=row.get("multipeak"),

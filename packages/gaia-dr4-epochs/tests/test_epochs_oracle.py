@@ -193,14 +193,14 @@ def test_raw_9ccd_fov_combiner_bright_gate_noise_and_cr_clipping(tmp_path: Path)
                 "g_class": [0] * 9,
             }
         )
-    # Add 2 fully AGIS-rejected transits to verify ea_agis_reject_frac
+    # Add 2 fully AGIS-rejected transits (including null parallax_factor_al like real DR4!) to verify ea_agis_reject_frac
     for _ in range(2):
         transits.append(
             {
                 "obs_time_tcb": [float(REF_EPOCH_DAY * NS_PER_DAY)] * 9,
                 "obs_time_bary_corr": 0.0,
                 "scan_pos_angle": [45.0] * 9,
-                "parallax_factor_al": 0.0,
+                "parallax_factor_al": None,
                 "centroid_pos_al": [0.0] * 9,
                 "centroid_pos_error_al": [0.02] * 9,
                 "used_by_agis_al": [False] * 9,
@@ -253,3 +253,35 @@ def test_raw_9ccd_fov_combiner_bright_gate_noise_and_cr_clipping(tmp_path: Path)
     assert out_tbl["ea_n_tr"][0].as_py() == n_tr
     assert out_tbl["ea_max_gate"][0].as_py() == 7
     assert np.isclose(out_tbl["ea_rchi2_eff"][0].as_py(), fit["ea_rchi2_eff"], rtol=1e-12)
+
+    # Also verify real ESA DR4 RvsEpochParametersSingle schema (obs_time_rv, nullable 64-bit rv_invalid_reason, bit 62)
+    rv_dir = tmp_path / "Spectroscopy" / "RvsEpochParametersSingle" / "data" / f"region={reg}"
+    rv_dir.mkdir(parents=True)
+    n_rv = 20
+    t_rv = REF_EPOCH_DAY + np.linspace(-600.0, 600.0, n_rv)
+    inv_rv: list[int | None] = [0] * 16 + [512, 1 << 62, None, 0]
+    rv_vals = 15.0 + rng.normal(0.0, 0.3, size=n_rv)
+    rv_tbl = pa.table(
+        {
+            "source_id": pa.array([sid] * n_rv, type=pa.int64()),
+            "obs_time_rv": pa.array(t_rv, type=pa.float64()),
+            "radial_velocity": pa.array(rv_vals, type=pa.float32()),
+            "radial_velocity_error": pa.array(np.full(n_rv, 0.3), type=pa.float32()),
+            "rv_invalid_reason": pa.array(inv_rv, type=pa.int64()),
+            "rv_assumed_sb2": pa.array([False] * 18 + [None, False], type=pa.bool_()),
+            "rv_outlier_probability": pa.array([0.01] * 18 + [None, 0.01], type=pa.float32()),
+            "emission_lines": pa.array([False] * 18 + [None, False], type=pa.bool_()),
+            "vbroad": pa.array(np.full(n_rv, 7.5), type=pa.float32()),
+            "vbroad_error": pa.array(np.full(n_rv, 0.8), type=pa.float32()),
+            "vbroad_invalid_reason": pa.array([0] * 18 + [None, 0], type=pa.int32()),
+            "unused_extra_col": pa.array(np.zeros(n_rv), type=pa.float64()),
+        }
+    )
+    pq.write_table(rv_tbl, rv_dir / "part_rv.parquet")
+    out_rv = extract_epoch_metrics(store, [sid], kind="rv")
+    assert out_rv.num_rows == 1
+    # 17 bit-0 + 1 bit-512 = 18 good; 1 bit-62 rejected; 1 null rejected
+    assert out_rv["rv_n_good"][0].as_py() == 18
+    assert out_rv["rv_n_good_b0"][0].as_py() == 17
+    assert out_rv["rv_n_bit62_rej"][0].as_py() == 1
+    assert abs(float(out_rv["rv_med"][0].as_py()) - 15.0) < 0.3
