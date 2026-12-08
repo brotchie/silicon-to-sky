@@ -59,6 +59,10 @@ modal run runners/modal/run_dr4_wb.py \
 
 # 7. Synthesize deterministic results.json + SHA-256 manifest + light-mode HTML locally ($0)
 uv run wb synthesize --results-dir ./outputs/dr4_wb --out ./release --json
+
+# 8. Public Gaia eDR3/DR3 published paper replications (no NAS required):
+modal run runners/modal/run_hwang22_benchmark.py --out-json hwang22_a100.json
+modal run runners/modal/run_dr3_gravity_benchmark.py --out-json dr3_gravity_a100.json
 ```
 
 ## Options

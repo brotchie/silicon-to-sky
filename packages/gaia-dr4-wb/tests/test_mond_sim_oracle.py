@@ -246,3 +246,79 @@ def test_banik_zhao_2018_table3_external_benchmark():
             gr = np.asarray(jnp.sum(acc * r_hat, axis=-1))
             eta_pde = float(0.5 * np.sum(w_gl * (-(r_test**2) * gr)))
             assert abs(eta_pde - expected[key]) / expected[key] < 5e-4
+
+
+@pytest.mark.contract
+def test_example05_dr3_adapter_and_3d_aqual_synthetic_generator():
+    """Verify Example 05 DR3 Zenodo adapter, binned profile, and Newton vs. 3D AQUAL synthetic generator offline."""
+    import importlib.util
+    from pathlib import Path
+
+    import pandas as pd
+
+    repo_root = Path(__file__).resolve().parents[3]
+    script_path = (
+        repo_root / "packages" / "meganuts" / "examples" / "05_dr3_banik24_vs_chae24" / "reproduce_dr3_gravity.py"
+    )
+    spec = importlib.util.spec_from_file_location("example05_dr3_gravity", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 1. Synthetic Zenodo 8416435 CSV schema -> gaia-dr4-wb adapter invariants
+    n_rows = 24
+    rng = np.random.default_rng(42)
+    s_kau = np.geomspace(0.6, 20.0, n_rows)
+    d_pc = np.full(n_rows, 100.0)
+    s_deg = (s_kau * 1000.0 / d_pc) / 3600.0
+    df_zenodo = pd.DataFrame(
+        {
+            "source_id1": np.arange(1, n_rows + 1, dtype=np.int64),
+            "source_id2": np.arange(1001, 1001 + n_rows, dtype=np.int64),
+            "RA1[deg]": np.full(n_rows, 180.0),
+            "DEC1[deg]": np.zeros(n_rows),
+            "RA2[deg]": 180.0 + s_deg,
+            "DEC2[deg]": np.zeros(n_rows),
+            "gal_b[deg]": np.full(n_rows, 45.0),
+            "d1[pc]": d_pc,
+            "d2[pc]": d_pc + 0.1,
+            "d1_err[pc]": np.full(n_rows, 0.2),
+            "d2_err[pc]": np.full(n_rows, 0.2),
+            "mu1ra[mas/yr]": np.full(n_rows, 10.0),
+            "mu1ra_err[mas/yr]": np.full(n_rows, 0.02),
+            "mu1dec[mas/yr]": np.full(n_rows, -5.0),
+            "mu1dec_err[mas/yr]": np.full(n_rows, 0.02),
+            "mu2ra[mas/yr]": 10.0 + rng.normal(0.0, 0.4, n_rows),
+            "mu2ra_err[mas/yr]": np.full(n_rows, 0.02),
+            "mu2dec[mas/yr]": -5.0 + rng.normal(0.0, 0.4, n_rows),
+            "mu2dec_err[mas/yr]": np.full(n_rows, 0.02),
+            "s[kau]": s_kau,
+            "M1[Msun]": np.full(n_rows, 0.85),
+            "M2[Msun]": np.full(n_rows, 0.70),
+            "MagG1": np.full(n_rows, 5.5),
+            "MagG2": np.full(n_rows, 6.2),
+            "bp_rp1": np.full(n_rows, 0.9),
+            "bp_rp2": np.full(n_rows, 1.1),
+            "R_chance": np.full(n_rows, 1e-4),
+            "ruwe1": np.full(n_rows, 1.02),
+            "ruwe2": np.full(n_rows, 1.05),
+        }
+    )
+    df_wb = mod.adapt_dr3_csv_to_wb_catalog(df_zenodo)
+    for col in ("s_au", "vpar_tilde", "vperp_tilde", "v_tilde", "sig_vt", "a_n", "m_tot", "p_bg_prior"):
+        assert col in df_wb.columns
+        assert np.all(np.isfinite(df_wb[col].to_numpy(dtype=np.float64)))
+    assert np.allclose(df_wb["v_tilde"], np.hypot(df_wb["vpar_tilde"], df_wb["vperp_tilde"]))
+
+    prof = mod.empirical_binned_vtilde_profile(df_wb)
+    assert len(prof) == 4
+    assert sum(r["n"] for r in prof) == n_rows
+
+    # 2. Synthetic 3D Newton vs. 3D AQUAL-MLS generator shows genuine wide-separation MOND boost
+    df_n = mod.generate_3d_theory_synthetic_catalog("newton", n_pairs=1200, seed=1234)
+    df_a = mod.generate_3d_theory_synthetic_catalog("aqual_mls", n_pairs=1200, seed=1234)
+    assert len(df_n) == 1200 and len(df_a) == 1200
+    wide_n = df_n.loc[df_n["s_au"] >= 7000.0, "v_tilde"].to_numpy(dtype=np.float64)
+    wide_a = df_a.loc[df_a["s_au"] >= 7000.0, "v_tilde"].to_numpy(dtype=np.float64)
+    assert len(wide_n) > 40 and len(wide_a) > 40
+    assert float(np.mean(wide_a)) > float(np.mean(wide_n)) + 0.05
