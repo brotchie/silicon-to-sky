@@ -47,6 +47,7 @@ uv run wb describe --json
 - Monorepo Agent Contract: [`AGENTS.md`](AGENTS.md)
 - Contributing & Standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Modal Cloud GPU Runners: [`runners/modal/README.md`](runners/modal/README.md)
+- **Published Paper Replication (Public Gaia eDR3, No NAS):** Hwang, Ting & Zakamska (2022, MNRAS 512, 3383) & Hwang et al. (2022, ApJL 933, L32) wide-binary eccentricity & twin-binary replication (`N = 77,487`, `49.7×–123.5×` A100 ESS/s vs. `BlackJAX`/`NumPyro`, 5-gate equivalence): [`packages/meganuts/examples/04_hwang22_wide_binary_eccentricity/README.md`](packages/meganuts/examples/04_hwang22_wide_binary_eccentricity/README.md)
 - External Published MOND Benchmark Reproduction (Banik & Zhao 2018; Banik+24): [`docs/external-mond-benchmark.md`](docs/external-mond-benchmark.md)
 - Scientific & Bayesian HPC Credibility Checklist: [`docs/credibility-and-validation-checklist.md`](docs/credibility-and-validation-checklist.md)
 - Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)

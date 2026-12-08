@@ -445,3 +445,28 @@ def test_ncu_details_and_sass_parser_and_profile_cli(tmp_path: Path):
         text=True,
     )
     assert p_err.returncode == 2
+
+
+@pytest.mark.oracle
+def test_hwang22_wide_binary_eccentricity_cpu_mirror_and_oracles(tmp_path: Path):
+    """Compile Example 04 (Hwang+22 Gaia wide binaries), verify Jeans flatness, SVD oracle, Gate-1, and synthetic recovery."""
+    import importlib.util
+
+    mod_path = EXAMPLES_DIR / "04_hwang22_wide_binary_eccentricity" / "reproduce_hwang22.py"
+    spec = importlib.util.spec_from_file_location("reproduce_hwang22_test", mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    mod.CACHE_DIR = tmp_path / "cache"  # type: ignore[attr-defined]
+    mod.BUILD_DIR = tmp_path / "build"  # type: ignore[attr-defined]
+    res = mod.run_verify_mode()  # type: ignore[attr-defined]
+
+    assert res["jeans_thermal_flatness_max_err"] < 1e-3
+    assert res["svd_rank16_max_rel_err"] < 1e-9
+    assert res["svd_vs_gl64_ll_abs_diff"] < 1e-9
+    assert res["gate1_binned"]["pass"] and res["fd_binned"]["pass"]
+    assert res["gate1_continuous"]["pass"] and res["fd_continuous"]["pass"]
+    assert res["gate1_twin"]["pass"] and res["fd_twin"]["pass"]
+    assert res["synthetic_binned"]["n_divergences"] == 0
+    assert res["synthetic_twin"]["n_divergences"] == 0
