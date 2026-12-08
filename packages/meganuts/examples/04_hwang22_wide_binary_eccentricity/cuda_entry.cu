@@ -57,16 +57,20 @@ int hwang22_cont_nuts_cuda(
     int32_t* out_n_leapfrogs,
     double* out_ms
 ) {
-    meganuts::DeviceBuffer<double> d_C, d_ls, d_V;
+    meganuts::DeviceBuffer<double> d_C, d_ls;
     if (!d_C.upload(C_svd_soa, static_cast<size_t>(hwang22::N_RANK) * static_cast<size_t>(n_data))) return -1;
     if (!d_ls.upload(log_s, static_cast<size_t>(n_data))) return -1;
-    if (!d_V.upload(V_coeffs_kr, hwang22::N_ALPHA_COEFFS * hwang22::N_RANK)) return -1;
+    MEGANUTS_CUDA_CHECK(cudaMemcpyToSymbol(
+        hwang22::c_hwang22_V_kr,
+        V_coeffs_kr,
+        static_cast<size_t>(hwang22::N_ALPHA_COEFFS) * hwang22::N_RANK * sizeof(double)
+    ));
 
     hwang22::Hwang22ContinuousModel dev_model{};
     dev_model.n_data = n_data;
     dev_model.C_svd_soa = d_C.data();
     dev_model.log_s = d_ls.data();
-    dev_model.V_coeffs = d_V.data();
+    dev_model.V_coeffs = nullptr;
 
     return meganuts::run_nuts_cuda(
         dev_model, n_chains, n_warmup, n_samples, eps0, target_accept, seed,

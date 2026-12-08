@@ -58,20 +58,21 @@ Fitting $\alpha(w_i) = A\tanh((w_i - B)/C) + D$ directly to all `77,487` unbinne
 All frameworks run in **FP64** on the **exact same whitened `z`-space** (`u = u_map + L_chol @ z`) and the **exact same rank-16 SVD / clamped B-spline likelihood** (`BlackJAX 1.7.1`, `NumPyro 0.22.0`, `JAX 0.12.1`, `meganuts 0.2.0`; `meganuts`: `64 × 1,000 = 64,000` draws; baselines: `16 × 2,500 = 40,000` draws).
 
 ### `ptxas` Register & Spill Telemetry (`sm_80`)
-- `Hwang22BinnedModel` (`D=8`): `110` regs, `5,864 B` smem, **`0 / 0 B` spills**
-- `Hwang22ContinuousModel` (`D=4`): `124` regs, `17,672 B` smem, **`0 / 0 B` spills**
-- `Hwang22TwinMixtureModel` (`D=3`): `86` regs, `1,696 B` smem, **`0 / 0 B` spills**
+- `Hwang22BinnedModel` (`D=8`, `256` threads): `110` regs, `5,864 B` smem, **`0 / 0 B` spills**
+- `Hwang22ContinuousModel` (`D=4`, `512` threads): `106` regs, `2,280 B` smem, `15,744 B` `__constant__` (`cmem[3]`), **`0 / 0 B` spills** *(down from `124` regs / `17,672 B` smem after hoisting `A/D/B/inv_C`, `__constant__` `V_coeffs`, bit-exact `z > 37` softplus fast-path, and algebraic `q0..q3` FMA factoring `160 → 64` FMAs/binary)*
+- `Hwang22TwinMixtureModel` (`D=3`, `256` threads): `86` regs, `1,696 B` smem, **`0 / 0 B` spills**
 
 ### Speedup & 5-Gate Posterior Equivalence (`meganuts` vs. `BlackJAX` & `NumPyro`)
 
 | Model | Engine (A100-40GB) | Wall Time | Min Bulk ESS | **ESS / s** | **Speedup (ESS/s)** | `max R̂` / Div | Gate 1 (`Δll / grad`) | `max μ` / `W1` (`σ`) | `C2ST AUC` | 5-Gate Status |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Table 1 Binned** (`N=77,487, D=8`) | **`meganuts` CUDA** | **`2.71s`** | `64,000` | **`23,664`** | — | `1.0000` / `0` | `3.3e-11 / 2.6e-12` | — | — | — |
+| **Table 1 Binned** (`N=77,487, D=8`) | **`meganuts` CUDA** (`64×1000`) | **`2.71s`** | `64,000` | **`23,664`** | — | `1.0000` / `0` | `3.3e-11 / 2.6e-12` | — | — | — |
 | | `BlackJAX` GPU | `84.01s` | `40,000` | `476` | **`49.7×`** | `1.0000` / `0` | — | `0.0039 / 0.0088` | `0.5115` | **5/5 PASS** |
 | | `NumPyro` GPU | `133.44s` | `40,000` | `300` | **`78.9×`** | `1.0000` / `0` | — | `0.0097 / 0.0136` | `0.4981` | **5/5 PASS** |
-| **Eq. 29 Unbinned** (`N=77,487, D=4`) | **`meganuts` CUDA** | **`10.15s`** | `36,047` | **`3,552`** | — | `1.0013` / `0` | `4.7e-11 / 4.6e-14` | — | — | — |
-| | `BlackJAX` GPU | `21.21s` | `20,183` | `952` | **`3.7×`** | `1.0002` / `3` | — | `0.0016 / 0.0096` | `0.5041` | **5/5 PASS** |
-| **ApJL Twins** (`N=2,029, D=3`) | **`meganuts` CUDA** | **`0.155s`** | `18,607` | **`119,848`** | — | `1.0031` / `0` | `1.2e-11 / 2.3e-12` | — | — | — |
+| **Eq. 29 Unbinned** (`N=77,487, D=4`) | **`meganuts` CUDA** (`64×1000, w=400`) | **`6.08s`** | `30,141` | **`4,958`** | **`5.2×`** | `1.0012` / `0` | `4.7e-11 / 3.5e-14` | `0.0068 / 0.0100` | `0.5097` | **5/5 PASS** |
+| | **`meganuts` CUDA** (`108×600, w=100`) | **`3.52s`** | `34,709` | **`9,867`** | **`10.3×`** | `1.0019` / `0` | `4.7e-11 / 3.5e-14` | `0.0079 / 0.0109` | `0.5081` | **5/5 PASS** |
+| | `BlackJAX` GPU (`16×2500, w=400`) | `21.48s` | `20,655` | `962` | — | `1.0002` / `17` | — | — | — | — |
+| **ApJL Twins** (`N=2,029, D=3`) | **`meganuts` CUDA** (`64×1000`) | **`0.155s`** | `18,607` | **`119,848`** | — | `1.0031` / `0` | `1.2e-11 / 2.3e-12` | — | — | — |
 | | `BlackJAX` GPU | `13.10s` | `12,708` | `970` | **`123.5×`** | `1.0009` / `0` | — | `0.0169 / 0.0176` | `0.5091` | 4/5 (`q84` tail `0.0416σ` vs `0.040σ`*) |
 
 *\*On the skewed boundary-peaked `e_1` upper tail of `Hwang22TwinMixtureModel`, Gates 1, 3 (`corr = 0.0031`), 4 (`W1 = 0.0176σ`, `C2ST AUC = 0.5091`), and 5 (`R̂ = 1.0031`, `0` divergences) all pass comfortably, with `max_sd_rel_err = 0.48%` and `max_q_err_sigma = 0.0416σ` (marginally above the `0.040σ` Monte Carlo threshold).*
