@@ -10,7 +10,7 @@ against primary published benchmarks:
      and 3D orbital Galactic-Center quadrupole anisotropy.
 
 Usage:
-    uv run python packages/gaia-dr4-wb/benchmarks/reproduce_mond_external_benchmarks.py [--json out.json]
+    uv run python replications/banik_zhao_2018/reproduce_banik_zhao_2018.py [--json out.json]
 """
 
 from __future__ import annotations

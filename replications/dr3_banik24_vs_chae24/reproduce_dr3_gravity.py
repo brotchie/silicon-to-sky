@@ -1,4 +1,4 @@
-"""Example 05: Side-by-Side Gaia DR3 Wide-Binary Gravity Replication
+"""Replication: Side-by-Side Gaia DR3 Wide-Binary Gravity (Banik+24 vs. Chae 2023/2024)
   - Banik, Pittordis, Sutherland et al. (2024, MNRAS 527, 4573)
   - Chae (2023, ApJ 952, 128) & Chae (2024, ApJ 960, 114; Zenodo doi:10.5281/zenodo.8416435)
   - Answering Desmond, Hees & Famaey (2024, MNRAS 530, 1781) on 100% public Gaia DR3 data (no NAS)
@@ -15,8 +15,8 @@ Also includes Tier-0 synthetic injection-recovery positive & negative controls:
   - Synthetic True 3D Nonlinear AQUAL-MLS (`simulate_3d_orbit_library('aqual_mls')`) -> must detect AQUAL (`Delta ln Z > +10`)
 
 Usage:
-    uv run python packages/meganuts/examples/05_dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode verify
-    uv run python packages/meganuts/examples/05_dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode real [--cuda] [--json out.json]
+    uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode verify
+    uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode real [--cuda] [--json out.json]
 """
 
 from __future__ import annotations

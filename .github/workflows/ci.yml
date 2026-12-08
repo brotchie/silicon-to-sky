@@ -17,8 +17,8 @@ jobs:
         run: uv sync --all-packages --extra dev
       - name: Lint and format check
         run: |
-          uv run ruff check packages/ runners/
-          uv run ruff format --check packages/ runners/
+          uv run ruff check packages/ runners/ replications/
+          uv run ruff format --check packages/ runners/ replications/
       - name: Run test suite
         run: uv run pytest -v
       - name: Verify CLI discovery envelopes

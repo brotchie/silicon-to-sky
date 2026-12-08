@@ -1,4 +1,4 @@
-# Example 05: Side-by-Side Gaia DR3 Wide-Binary Gravity Replication (Banik+24 vs. Chae 2023/2024)
+# Replication: Side-by-Side Gaia DR3 Wide-Binary Gravity (Banik+24 vs. Chae 2023/2024)
 
 Full, 100% public-data (**no NAS required**) side-by-side replication of the central Gaia DR3 wide-binary modified-gravity controversy using the **exact same** fail-closed `gaia-dr4-wb` + `<meganuts/meganuts.cuh>` 6D V5.5 (`alpha_grav`) and 7D full 3D non-Keplerian PDE (`newton`, `qumond_mls`, `aqual_mls`) hierarchical Bayesian pipeline:
 
@@ -87,10 +87,10 @@ Running `NumPyro` (FP64, GPU) on the exact same `Model A` likelihood confirms sa
 
 ```bash
 # 1. Local CPU Tier-0 synthetic Newton & true 3D AQUAL-MLS positive/negative controls ($0, ~85s)
-uv run python packages/meganuts/examples/05_dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode verify
+uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode verify
 
 # 2. Local CPU real Gaia DR3 run (fetches Zenodo 8416435 automatically, no NAS)
-uv run python packages/meganuts/examples/05_dr3_banik24_vs_chae24/reproduce_dr3_gravity.py \
+uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py \
   --mode real --samples banik24_2_30kau,chae24_purewb
 
 # 3. Full 4-way parallel NVIDIA A100-40GB replication (all 4 samples + NumPyro GPU baselines, ~$0.35 total)

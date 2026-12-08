@@ -257,9 +257,7 @@ def test_example05_dr3_adapter_and_3d_aqual_synthetic_generator():
     import pandas as pd
 
     repo_root = Path(__file__).resolve().parents[3]
-    script_path = (
-        repo_root / "packages" / "meganuts" / "examples" / "05_dr3_banik24_vs_chae24" / "reproduce_dr3_gravity.py"
-    )
+    script_path = repo_root / "replications" / "dr3_banik24_vs_chae24" / "reproduce_dr3_gravity.py"
     spec = importlib.util.spec_from_file_location("example05_dr3_gravity", script_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

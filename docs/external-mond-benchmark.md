@@ -5,7 +5,7 @@ Independent validation of `gaia_dr4_wb.physics.mond_pde` (spectral axisymmetric 
 Reproduce all tables locally on CPU (`$0`, `~15s`):
 
 ```bash
-uv run python packages/gaia-dr4-wb/benchmarks/reproduce_mond_external_benchmarks.py
+uv run python replications/banik_zhao_2018/reproduce_banik_zhao_2018.py
 ```
 
 ---

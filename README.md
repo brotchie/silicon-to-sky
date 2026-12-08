@@ -47,9 +47,9 @@ uv run wb describe --json
 - Monorepo Agent Contract: [`AGENTS.md`](AGENTS.md)
 - Contributing & Standards: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Modal Cloud GPU Runners: [`runners/modal/README.md`](runners/modal/README.md)
-- **Published Paper Replications (100% Public Gaia eDR3/DR3 Data, No NAS):**
-  - Hwang, Ting & Zakamska (2022, MNRAS 512, 3383) & Hwang et al. (2022, ApJL 933, L32) wide-binary eccentricity & twin-binary replication (`N = 77,487`, `49.7×–123.5×` A100 ESS/s vs. `BlackJAX`/`NumPyro`, 5-gate equivalence): [`packages/meganuts/examples/04_hwang22_wide_binary_eccentricity/README.md`](packages/meganuts/examples/04_hwang22_wide_binary_eccentricity/README.md)
-  - Banik et al. (2024, MNRAS 527, 4573) vs. Chae (2023, ApJ 952, 128; 2024, ApJ 960, 114, Zenodo `8416435`) side-by-side Gaia DR3 wide-binary gravity replication + 3D nonlinear AQUAL-MLS positive/negative controls (`345,600` A100 draws, `0` divergences, `NumPyro` parity to `0.003`): [`packages/meganuts/examples/05_dr3_banik24_vs_chae24/README.md`](packages/meganuts/examples/05_dr3_banik24_vs_chae24/README.md)
-- External Published MOND Benchmark Reproduction (Banik & Zhao 2018; Banik+24): [`docs/external-mond-benchmark.md`](docs/external-mond-benchmark.md)
+- **Published Paper Replications (100% Public Data, No NAS):** [`replications/README.md`](replications/README.md)
+  - Banik & Zhao (2018, Table 3) & Milgrom (2010) QUMOND / 3D nonlinear AQUAL PDE benchmark (`0.000%–0.005%` match): [`replications/banik_zhao_2018/`](replications/banik_zhao_2018/) ([`docs/external-mond-benchmark.md`](docs/external-mond-benchmark.md))
+  - Hwang, Ting & Zakamska (2022, MNRAS 512, 3383) & Hwang et al. (2022, ApJL 933, L32) wide-binary eccentricity & twin-binary replication (`N = 77,487`, `10.3×–123.5×` A100 ESS/s vs. `BlackJAX`/`NumPyro`, 5-gate equivalence): [`replications/hwang_2022_eccentricity/`](replications/hwang_2022_eccentricity/)
+  - Banik et al. (2024, MNRAS 527, 4573) vs. Chae (2023, ApJ 952, 128; 2024, ApJ 960, 114, Zenodo `8416435`) side-by-side Gaia DR3 wide-binary gravity replication + 3D nonlinear AQUAL-MLS positive/negative controls (`345,600` A100 draws, `0` divergences, `NumPyro` parity to `0.003`): [`replications/dr3_banik24_vs_chae24/`](replications/dr3_banik24_vs_chae24/)
 - Scientific & Bayesian HPC Credibility Checklist: [`docs/credibility-and-validation-checklist.md`](docs/credibility-and-validation-checklist.md)
 - Gaia DR4 End-to-End Reproducibility Roadmap: [`docs/dr4-reproducibility-plan.md`](docs/dr4-reproducibility-plan.md)

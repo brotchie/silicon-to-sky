@@ -1,4 +1,4 @@
-"""One-command Modal A100 GPU runner for Example 05: Banik+24 vs. Chae (2023/2024) Gaia DR3 Replication.
+"""One-command Modal A100 GPU runner for Banik+24 vs. Chae (2023/2024) Gaia DR3 Replication.
 
 Fans out all 4 public Gaia DR3 Zenodo samples in parallel across 4 A100-40GB containers (~2.5 min wall
 time), running 6D V5.5 (`alpha_grav`) + 7D full 3D non-Keplerian (`newton`, `qumond_mls`, `aqual_mls`)
@@ -40,14 +40,16 @@ cuda_image = (
     )
 )
 if modal.is_local():
-    cuda_image = cuda_image.add_local_dir(
-        str(REPO_ROOT / "packages"), remote_path="/workspace/packages", copy=True
-    ).run_commands(
-        "uv pip install --system "
-        "/workspace/packages/meganuts "
-        "/workspace/packages/gaia-dr4-io "
-        "/workspace/packages/gaia-dr4-epochs "
-        "/workspace/packages/gaia-dr4-wb"
+    cuda_image = (
+        cuda_image.add_local_dir(str(REPO_ROOT / "packages"), remote_path="/workspace/packages", copy=True)
+        .add_local_dir(str(REPO_ROOT / "replications"), remote_path="/workspace/replications", copy=True)
+        .run_commands(
+            "uv pip install --system "
+            "/workspace/packages/meganuts "
+            "/workspace/packages/gaia-dr4-io "
+            "/workspace/packages/gaia-dr4-epochs "
+            "/workspace/packages/gaia-dr4-wb"
+        )
     )
 
 SAMPLE_ORDER = ("banik24_2_30kau", "banik24_anchor", "chae23_main", "chae24_purewb")
@@ -56,7 +58,7 @@ SAMPLE_ORDER = ("banik24_2_30kau", "banik24_anchor", "chae23_main", "chae24_pure
 @app.function(image=cuda_image, gpu="A100-40GB", cpu=4, memory=16384, timeout=600)
 def run_one_dr3_sample_on_a100(sample_name: str) -> dict[str, Any]:
     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-    ex_dir = "/workspace/packages/meganuts/examples/05_dr3_banik24_vs_chae24"
+    ex_dir = "/workspace/replications/dr3_banik24_vs_chae24"
     if ex_dir not in sys.path:
         sys.path.insert(0, ex_dir)
 
