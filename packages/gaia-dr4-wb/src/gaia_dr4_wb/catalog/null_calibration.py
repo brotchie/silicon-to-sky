@@ -285,3 +285,272 @@ def audit_close_pair_blending(
             row["scan_harm_r2_med"] = float(np.median(v)) if len(v) > 0 else float("nan")
         rows.append(row)
     return rows
+
+
+def sample_matched_single_controls(
+    stars: pd.DataFrame,
+    pairs: pd.DataFrame,
+    n_target: int = 20_000,
+    nss_ids: set[int] | None = None,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Draw a 3D-stratified isolated field-star null-control sample matched in `(G, BP-RP, |ecl_lat|)`.
+
+    Excludes all candidate wide-binary component `source_id`s, stratifies on a `10 x 5 x 3`
+    `(G, BP-RP, |ecl_lat|)` grid matching the binary component distribution, attaches `in_nss_any`,
+    and marks `is_clean_single_cal` (`~in_nss_any`, `RUWE < 1.05`, clean IPD/SB2/RV GOF, MS).
+    """
+    from ..physics import icrs_to_gal_ecl
+
+    pair_sids = list(set(pairs["source_id_1"].astype(int).tolist()) | set(pairs["source_id_2"].astype(int).tolist()))
+    ref = stars.loc[stars["source_id"].isin(pair_sids)].copy()
+    pool = stars.loc[~stars["source_id"].isin(pair_sids)].copy()
+    if "unreliable_astrometry" in pool.columns:
+        pool = pool.loc[~np.asarray(pool["unreliable_astrometry"].to_numpy(), dtype=bool)].copy()
+    if len(ref) == 0 or len(pool) == 0:
+        return pd.DataFrame()
+
+    def _ensure_coords(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        g = np.asarray(df["phot_g_mean_mag"].to_numpy(), dtype=np.float64)
+        c_col = "bp_rp_0" if "bp_rp_0" in df.columns else "bp_rp"
+        c = np.asarray(df[c_col].to_numpy(), dtype=np.float64)
+        if "ecl_lat" in df.columns:
+            eb = np.abs(np.asarray(df["ecl_lat"].to_numpy(), dtype=np.float64))
+        else:
+            _, _, _, ecl_lat = icrs_to_gal_ecl(
+                np.asarray(df["ra"].to_numpy(), dtype=np.float64),
+                np.asarray(df["dec"].to_numpy(), dtype=np.float64),
+            )
+            eb = np.abs(ecl_lat)
+        return g, c, eb
+
+    g_bins = np.array([5.0, 8.0, 9.5, 10.5, 11.5, 12.2, 12.8, 13.4, 14.0, 14.7, 16.5])
+    c_bins = np.array([0.0, 0.75, 1.05, 1.45, 2.0, 4.5])
+    b_bins = np.array([0.0, 20.0, 45.0, 90.1])
+
+    def _cells(df: pd.DataFrame) -> np.ndarray:
+        g, c, eb = _ensure_coords(df)
+        ig = np.clip(np.digitize(g, g_bins) - 1, 0, len(g_bins) - 2)
+        ic = np.clip(np.digitize(c, c_bins) - 1, 0, len(c_bins) - 2)
+        ib = np.clip(np.digitize(eb, b_bins) - 1, 0, len(b_bins) - 2)
+        return ig * 100 + ic * 10 + ib
+
+    ref_cells = _cells(ref)
+    pool_cells = _cells(pool)
+    pool["_cell"] = pool_cells
+    rng = np.random.default_rng(seed)
+    cell_vals, cell_counts = np.unique(ref_cells, return_counts=True)
+    desired = np.round((cell_counts / max(float(cell_counts.sum()), 1.0)) * min(n_target, len(pool))).astype(int)
+
+    chosen: list[np.ndarray] = []
+    grouped = pool.groupby("_cell").indices
+    for cid, k in zip(cell_vals, desired, strict=True):
+        if k <= 0 or cid not in grouped:
+            continue
+        avail = grouped[cid]
+        take = min(int(k), len(avail))
+        chosen.append(rng.choice(avail, size=take, replace=False))
+    if not chosen:
+        return pd.DataFrame()
+
+    ctrl = pool.iloc[np.concatenate(chosen)].drop(columns=["_cell"]).reset_index(drop=True)
+    nss_set = nss_ids or set()
+    ctrl["in_nss_any"] = ctrl["source_id"].astype(int).isin(nss_set)
+
+    def _flag_ok(col: str, op: str, thresh: float) -> np.ndarray:
+        if col not in ctrl.columns:
+            return np.ones(len(ctrl), dtype=bool)
+        arr = np.asarray(ctrl[col].to_numpy(), dtype=np.float64)
+        if op == "eq0":
+            return np.nan_to_num(arr, nan=0.0) == 0.0
+        if op == "lt":
+            return np.nan_to_num(arr, nan=0.0) < thresh
+        if op == "gt":
+            return np.nan_to_num(arr, nan=0.0) > thresh
+        return np.ones(len(ctrl), dtype=bool)
+
+    sb2_ok = (
+        ~np.asarray(ctrl["rv_assumed_sb2"].fillna(False).to_numpy(), dtype=bool)
+        if "rv_assumed_sb2" in ctrl.columns
+        else np.ones(len(ctrl), dtype=bool)
+    )
+    ctrl["is_clean_single_cal"] = (
+        (~ctrl["in_nss_any"].to_numpy(dtype=bool))
+        & _flag_ok("ruwe", "lt", 1.05)
+        & _flag_ok("ipd_frac_multi_peak", "eq0", 0.0)
+        & _flag_ok("blended", "eq0", 0.0)
+        & sb2_ok
+        & _flag_ok("fraction_double_lined", "eq0", 0.0)
+        & _flag_ok("rv_renormalised_gof", "lt", 2.0)
+        & _flag_ok("cmd_delta_mg", "gt", -0.35)
+    )
+    return ctrl
+
+
+def apply_calibrated_cut_ladder(
+    pairs: pd.DataFrame,
+    cal_info: dict[str, Any] | None = None,
+    min_s_au: float = 500.0,
+    max_s_au: float = 30_000.0,
+    theta_min_arcsec: float = 5.0,
+    vt_max: float = 2.5,
+) -> tuple[np.ndarray, np.ndarray, dict[str, int]]:
+    """Apply the cumulative 7-stage Gaia DR4 wide-binary selection & triple-purging ladder.
+
+    Uses empirical magnitude-stratified `Q98` (Primary) and `Q95` (Strict) thresholds from
+    `cal_info` (`calibrate_null_controls`) when provided, falling back to conservative fixed
+    defaults when `cal_info` is `None`. Columns absent on minimal/mock tables are treated as
+    passing so both full ESA DR4 catalogs and synthetic unit tests execute cleanly.
+
+    Returns `(primary_mask, strict_mask, stage_counts)`.
+    """
+    n = len(pairs)
+    if n == 0:
+        empty = np.zeros(0, dtype=bool)
+        return empty, empty, {}
+
+    def _arr(col: str, default: float) -> np.ndarray:
+        if col not in pairs.columns:
+            return np.full(n, default, dtype=np.float64)
+        vals = np.asarray(pairs[col].to_numpy(), dtype=np.float64)
+        return np.where(np.isfinite(vals), vals, default)
+
+    def _bool(col: str, default: bool = False) -> np.ndarray:
+        if col not in pairs.columns:
+            return np.full(n, default, dtype=bool)
+        return np.asarray(pairs[col].fillna(default).to_numpy(), dtype=bool)
+
+    s_au = _arr("s_au", 0.0)
+    theta = _arr("theta_arcsec", 999.0)
+    vt = _arr("v_tilde", 999.0)
+    sig_vt = _arr("sigma_v_sky_rms", 0.0) / np.maximum(_arr("v_circ", 1.0), 1e-6)
+    plx_sig = _arr("plx_diff_sigma", 0.0)
+    drv = np.abs(_arr("drv_corr", 0.0))
+    drv_lim = np.maximum(3.0 * np.hypot(_arr("drv_err", 0.5), 0.3), 2.0)
+
+    # Stage 1: Base 6D + anti-blending theta_min
+    m1 = (
+        (s_au >= min_s_au)
+        & (s_au <= max_s_au)
+        & (theta >= theta_min_arcsec)
+        & (plx_sig <= 3.0)
+        & (sig_vt < 0.10)
+        & (drv < drv_lim)
+        & (vt < vt_max)
+    )
+
+    # Stage 2: + DR4 NSS / IPD / SB2 catalog flags
+    m2 = (
+        m1
+        & (~_bool("in_nss_any_1", False))
+        & (~_bool("in_nss_any_2", False))
+        & (_arr("ipd_mp_1", 0.0) == 0.0)
+        & (_arr("ipd_mp_2", 0.0) == 0.0)
+        & (_arr("blended_1", 0.0) == 0.0)
+        & (_arr("blended_2", 0.0) == 0.0)
+        & (~_bool("rv_sb2_1", False))
+        & (~_bool("rv_sb2_2", False))
+        & (_arr("frac_dl_1", 0.0) == 0.0)
+        & (_arr("frac_dl_2", 0.0) == 0.0)
+    )
+
+    # Stage 3: + RUWE < 1.25
+    ruwe1, ruwe2 = _arr("ruwe_1", 1.0), _arr("ruwe_2", 1.0)
+    m3 = m2 & (ruwe1 < 1.25) & (ruwe2 < 1.25)
+
+    # Stage 3b: + Raw-epoch eligibility (only enforced when epoch count columns are populated)
+    g1, g2 = _arr("g_1", 12.0), _arr("g_2", 12.0)
+    has_ea = "ea_n_tr_1" in pairs.columns and bool(np.any(np.isfinite(pairs["ea_n_tr_1"].to_numpy(dtype=np.float64))))
+    has_rv = "rv_n_good_1" in pairs.columns and bool(
+        np.any(np.isfinite(pairs["rv_n_good_1"].to_numpy(dtype=np.float64)))
+    )
+    ea_n1, ea_n2 = _arr("ea_n_tr_1", 0.0), _arr("ea_n_tr_2", 0.0)
+    rv_n1, rv_n2 = _arr("rv_n_good_1", 0.0), _arr("rv_n_good_2", 0.0)
+    m3b = m3 & (g1 <= 16.0) & (g2 <= 16.0)
+    if has_ea:
+        m3b &= (ea_n1 >= 12.0) & (ea_n2 >= 12.0)
+    if has_rv:
+        m3b &= (rv_n1 >= 5.0) & (rv_n2 >= 5.0)
+
+    def _epoch_flags(lvl: str) -> tuple[np.ndarray, np.ndarray]:
+        q_tag = "q98" if lvl == "mod" else "q95"
+        rv_sl_floor = 3.0 if lvl == "mod" else 2.5
+        ea_ac_floor = 3.2 if lvl == "mod" else 2.7
+        rv_def = 0.25 if lvl == "mod" else 0.18
+        ea_def = 0.15 if lvl == "mod" else 0.12
+
+        rv_ok_all = np.ones(n, dtype=bool)
+        ea_ok_all = np.ones(n, dtype=bool)
+        for suf in ("1", "2"):
+            g_v = _arr(f"g_{suf}", 12.0)
+            grvs_v = np.where(
+                np.isfinite(_arr(f"grvs_mag_{suf}", float("nan"))),
+                _arr(f"grvs_mag_{suf}", float("nan")),
+                g_v,
+            )
+            if cal_info is not None and cal_info.get("rv_cal_by_grvs"):
+                rv_thr = lookup_magnitude_thresholds(
+                    grvs_v, cal_info["rv_cal_by_grvs"], "grvs_lo", "grvs_hi", f"t4_exc_{q_tag}"
+                )
+                sl_thr = np.maximum(
+                    lookup_magnitude_thresholds(
+                        grvs_v, cal_info["rv_cal_by_grvs"], "grvs_lo", "grvs_hi", f"slope_snr_{q_tag}"
+                    ),
+                    rv_sl_floor,
+                )
+            else:
+                rv_thr = np.full(n, rv_def, dtype=np.float64)
+                sl_thr = np.full(n, rv_sl_floor, dtype=np.float64)
+
+            if cal_info is not None and cal_info.get("ea_cal_by_g"):
+                ea_thr = lookup_magnitude_thresholds(g_v, cal_info["ea_cal_by_g"], "g_lo", "g_hi", f"t4_exc_{q_tag}")
+                ac_thr = np.maximum(
+                    lookup_magnitude_thresholds(g_v, cal_info["ea_cal_by_g"], "g_lo", "g_hi", f"acc_snr_{q_tag}"),
+                    ea_ac_floor,
+                )
+            else:
+                ea_thr = np.full(n, ea_def, dtype=np.float64)
+                ac_thr = np.full(n, ea_ac_floor, dtype=np.float64)
+
+            rv_flag = (
+                (_arr(f"rv_t4_excess_{suf}", 0.0) > rv_thr)
+                | (_arr(f"rv_slope_snr_{suf}", 0.0) > sl_thr)
+                | (_arr(f"rv_sb2_frac_{suf}", 0.0) > 0.05)
+                | (_arr(f"rv_n_bit62_rej_{suf}", 0.0) >= 2.0)
+                | (_arr(f"rv_gof_{suf}", 0.0) >= (3.5 if lvl == "mod" else 2.5))
+            )
+            ea_flag = (
+                (_arr(f"ea_t4_excess_{suf}", 0.0) > ea_thr)
+                | (_arr(f"ea_acc_snr_t4_{suf}", 0.0) > ac_thr)
+                | (_arr(f"ea_mp_frac_{suf}", 0.0) > 0.05)
+                | (_arr(f"ea_bl_frac_{suf}", 0.0) > 0.05)
+            )
+            rv_ok_all &= ~rv_flag
+            ea_ok_all &= ~ea_flag
+        return rv_ok_all, ea_ok_all
+
+    rv_mod_ok, ea_mod_ok = _epoch_flags("mod")
+    rv_str_ok, ea_str_ok = _epoch_flags("strict")
+
+    m4 = m3b & rv_mod_ok
+    m5 = m4 & ea_mod_ok
+
+    # Stage 6: + CMD photometric main-sequence cut (Delta M_G > -0.35)
+    dmg1 = _arr("cmd_delta_mg_dr4_1", 0.0)
+    dmg2 = _arr("cmd_delta_mg_dr4_2", 0.0)
+    m6_primary = m5 & (dmg1 > -0.35) & (dmg2 > -0.35)
+
+    # Stage 7: Strict Q95 + RUWE < 1.15
+    m7_strict = m3b & (ruwe1 < 1.15) & (ruwe2 < 1.15) & rv_str_ok & ea_str_ok & (dmg1 > -0.35) & (dmg2 > -0.35)
+
+    counts = {
+        "stage1_base_6d": int(np.sum(m1)),
+        "stage2_nss_ipd_sb2": int(np.sum(m2)),
+        "stage3_ruwe": int(np.sum(m3)),
+        "stage3b_epoch_elig": int(np.sum(m3b)),
+        "stage4_raw_rvs": int(np.sum(m4)),
+        "stage5_raw_ccd": int(np.sum(m5)),
+        "stage6_primary_cmd": int(np.sum(m6_primary)),
+        "stage7_strict_q95": int(np.sum(m7_strict)),
+    }
+    return m6_primary, m7_strict, counts

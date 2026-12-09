@@ -103,6 +103,7 @@ class LocalNASStore:
             ("gaia_source", ("gaia_source", "source", "GaiaSource", "GaiaSourceWithRv")),
             ("epoch_astrometry", ("epoch_astrometry", "Golden_sample/EpochAstrometryGoldenSample")),
             ("epoch_radial_velocity", ("epoch_radial_velocity", "Spectroscopy/RvsEpochParametersSingle")),
+            ("non_single_stars", ("Non-single_stars", "non_single_stars")),
         ]:
             if any((self.root_dir / r).exists() for r in rels):
                 tiers.append(label)
@@ -162,6 +163,58 @@ class LocalNASStore:
                 if res is not None and res.num_rows > 0:
                     tables.append(res)
         return pa.concat_tables(tables) if tables else pa.table({})
+
+    def fetch_nss_source_ids(self, source_ids: list[int]) -> dict[str, set[int]]:
+        """Semi-join `source_ids` against ESA Gaia DR4 `Non-single_stars/` Parquet tables.
+
+        Queries all five DR4 NSS tables (`NssTwoBodyOrbit`, `NssTwoBodyOrbitSupp`,
+        `NssAccelerationAstro`, `NssAccelerationAstroSupp`, `NssMultipleOrbits`) when present
+        and returns `{"nss_2b", "nss_acc", "nss_mult", "nss_any"}`. Returns empty sets if the
+        store does not contain a `Non-single_stars` directory.
+        """
+        empty: dict[str, set[int]] = {"nss_2b": set(), "nss_acc": set(), "nss_mult": set(), "nss_any": set()}
+        if not source_ids:
+            return empty
+        nss_base = next(
+            (self.root_dir / rel for rel in ("Non-single_stars", "non_single_stars") if (self.root_dir / rel).exists()),
+            None,
+        )
+        if nss_base is None:
+            return empty
+
+        con = duckdb.connect()
+        try:
+            con.execute(f"PRAGMA threads={self.max_workers};")
+            ids_tbl = pa.table({"source_id": pa.array(sorted({int(s) for s in source_ids}), type=pa.int64())})
+            con.register("cand_ids", ids_tbl)
+
+            def _semi(subdir: str) -> set[int]:
+                sub = nss_base / subdir
+                if not sub.exists():
+                    return set()
+                pat = str(sub / "**" / "*.parquet")
+                if not any(sub.rglob("*.parquet")):
+                    return set()
+                rows = con.execute(
+                    f"""
+                    SELECT DISTINCT t.source_id
+                    FROM read_parquet('{pat}', hive_partitioning=false) t
+                    INNER JOIN cand_ids c ON t.source_id = c.source_id
+                    """
+                ).fetchall()
+                return {int(r[0]) for r in rows}
+
+            nss_2b = _semi("NssTwoBodyOrbit") | _semi("NssTwoBodyOrbitSupp")
+            nss_acc = _semi("NssAccelerationAstro") | _semi("NssAccelerationAstroSupp")
+            nss_mult = _semi("NssMultipleOrbits")
+            return {
+                "nss_2b": nss_2b,
+                "nss_acc": nss_acc,
+                "nss_mult": nss_mult,
+                "nss_any": nss_2b | nss_acc | nss_mult,
+            }
+        finally:
+            con.close()
 
     def get_asset_path(self, rel_name: str) -> Path:
         p = self.root_dir / rel_name

@@ -307,3 +307,122 @@ def test_null_control_calibration_and_close_pair_blending_audit():
     assert audit[0]["multipeak_any_frac"] == 1.0
     assert audit[1]["theta_lo_arcsec"] == 7.0 and abs(float(audit[1]["pa_align_ratio_med"]) - 1.0) < 0.01
     assert audit[1]["multipeak_any_frac"] == 0.0
+
+
+@pytest.mark.oracle
+def test_shifted_dec_background_matched_controls_nss_and_7stage_ladder(tmp_path: Path):
+    """Verify shifted-Dec background, matched single controls, NSS semi-join, and 7-stage cut ladder."""
+    import pandas as pd
+    from gaia_dr4_io import LocalNASStore
+    from gaia_dr4_wb.catalog import (
+        apply_calibrated_cut_ladder,
+        compute_pair_position_angles_deg,
+        compute_shifted_dec_background,
+        estimate_empirical_bg_prior,
+        sample_matched_single_controls,
+    )
+
+    rng = np.random.default_rng(77)
+
+    # 1. Mock LocalNASStore.fetch_nss_source_ids across 2 NSS subdirectories
+    nas = tmp_path / "nas_nss"
+    (nas / "Non-single_stars" / "NssTwoBodyOrbit" / "data" / "region=000").mkdir(parents=True)
+    (nas / "Non-single_stars" / "NssAccelerationAstro" / "data" / "region=000").mkdir(parents=True)
+    pq.write_table(
+        pa.table({"source_id": pa.array([101, 202], type=pa.int64())}),
+        nas / "Non-single_stars" / "NssTwoBodyOrbit" / "data" / "region=000" / "part.parquet",
+    )
+    pq.write_table(
+        pa.table({"source_id": pa.array([303], type=pa.int64())}),
+        nas / "Non-single_stars" / "NssAccelerationAstro" / "data" / "region=000" / "part.parquet",
+    )
+    store = LocalNASStore(nas)
+    assert "non_single_stars" in store.status().tiers_present
+    nss = store.fetch_nss_source_ids([101, 303, 999])
+    assert nss["nss_2b"] == {101}
+    assert nss["nss_acc"] == {303}
+    assert nss["nss_any"] == {101, 303}
+
+    # 2. Shifted-Dec background: place two stars separated by exactly +0.5 deg in Dec with same plx/pm
+    #    so the +0.5 deg Dec shift matches them as a synthetic chance alignment!
+    n_field = 80
+    ra = np.concatenate([[150.0, 150.0 + 0.008], rng.uniform(10.0, 350.0, n_field)])
+    dec = np.concatenate([[10.0, 10.5], rng.uniform(-60.0, 60.0, n_field)])
+    stars = pd.DataFrame(
+        {
+            "source_id": np.arange(1, len(ra) + 1, dtype=np.int64),
+            "ra": ra,
+            "dec": dec,
+            "parallax": np.full(len(ra), 10.0),
+            "parallax_error": np.full(len(ra), 0.02),
+            "pmra": np.full(len(ra), 15.0),
+            "pmra_error": np.full(len(ra), 0.02),
+            "pmdec": np.full(len(ra), -5.0),
+            "pmdec_error": np.full(len(ra), 0.02),
+            "phot_g_mean_mag": rng.uniform(9.5, 14.5, len(ra)),
+            "bp_rp": rng.uniform(0.7, 1.8, len(ra)),
+            "ruwe": np.full(len(ra), 1.01),
+        }
+    )
+    bg_df, exposure = compute_shifted_dec_background(stars, shifts_deg=(0.5, -0.5))
+    assert exposure == 4.0
+    assert len(bg_df) >= 2  # directed +0.5 and -0.5 match on the injected pair
+
+    # 3. Matched single-star control sampling + pair PA calculation
+    mock_pairs = pd.DataFrame(
+        {
+            "source_id_1": [1, 3, 5, 7, 9, 11, 13, 15, 17],
+            "source_id_2": [2, 4, 6, 8, 10, 12, 14, 16, 18],
+            "ra_1": np.full(9, 150.0),
+            "dec_1": np.full(9, 10.0),
+            "ra_2": np.full(9, 150.01),
+            "dec_2": np.full(9, 10.0),
+            "b_gal_1": np.full(9, 30.0),
+            "s_au": np.full(9, 3000.0),
+            # Row 0: clean primary & strict
+            # Row 1: theta < 5" (fails Stage 1)
+            # Row 2: NSS flagged (fails Stage 2)
+            # Row 3: RUWE = 1.35 (fails Stage 3)
+            # Row 4: bit-62 >= 2 (fails Stage 4)
+            # Row 5: ea_mp_frac > 0.05 (fails Stage 5)
+            # Row 6: cmd_delta_mg_dr4 <= -0.35 (fails Stage 6)
+            # Row 7: RUWE = 1.20 (passes Primary Stage 6, fails Strict Stage 7!)
+            # Row 8: ea_t4_excess = 0.22 (fails Stage 5 under default Q98 = 0.15)
+            "theta_arcsec": [15.0, 3.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0],
+            "v_tilde": np.full(9, 0.7),
+            "sigma_v_sky_rms": np.full(9, 0.01),
+            "v_circ": np.full(9, 0.5),
+            "in_nss_any_1": [False, False, True, False, False, False, False, False, False],
+            "ruwe_1": [1.02, 1.02, 1.02, 1.35, 1.02, 1.02, 1.02, 1.20, 1.02],
+            "ruwe_2": np.full(9, 1.01),
+            "ea_n_tr_1": np.full(9, 30.0),
+            "ea_n_tr_2": np.full(9, 30.0),
+            "rv_n_good_1": np.full(9, 12.0),
+            "rv_n_good_2": np.full(9, 12.0),
+            "rv_n_bit62_rej_1": [0, 0, 0, 0, 2, 0, 0, 0, 0],
+            "ea_mp_frac_1": [0.0, 0.0, 0.0, 0.0, 0.0, 0.10, 0.0, 0.0, 0.0],
+            "ea_t4_excess_1": [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.22],
+            "cmd_delta_mg_dr4_1": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.50, 0.0, 0.0],
+            "cmd_delta_mg_dr4_2": np.zeros(9),
+        }
+    )
+    pa_map = compute_pair_position_angles_deg(mock_pairs)
+    assert abs(pa_map[1] - 90.0) < 0.2  # due East -> PA = 90 deg
+
+    p_bg = estimate_empirical_bg_prior(mock_pairs, bg_df, exposure=exposure)
+    assert p_bg.shape == (9,) and np.all((p_bg >= 1e-4) & (p_bg <= 0.50))
+
+    ctrl = sample_matched_single_controls(stars, mock_pairs, n_target=40, nss_ids={25, 26})
+    assert len(ctrl) > 0
+    assert not bool(ctrl["source_id"].isin(range(1, 19)).any())
+
+    m_prim, m_strict, counts = apply_calibrated_cut_ladder(mock_pairs)
+    assert counts["stage1_base_6d"] == 8
+    assert counts["stage2_nss_ipd_sb2"] == 7
+    assert counts["stage3_ruwe"] == 6
+    assert counts["stage4_raw_rvs"] == 5
+    assert counts["stage5_raw_ccd"] == 3
+    assert counts["stage6_primary_cmd"] == 2  # rows 0 and 7
+    assert counts["stage7_strict_q95"] == 1  # row 0 only
+    assert list(np.flatnonzero(m_prim)) == [0, 7]
+    assert list(np.flatnonzero(m_strict)) == [0]
