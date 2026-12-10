@@ -1,32 +1,37 @@
 {
-  "version": "1.3.0",
+  "version": "1.4.1",
   "quarantined_items": [
     {
       "id": "QUARANTINE-001",
-      "title": "Dark-tertiary inner compact-object candidate CSVs",
+      "title": "Dark-tertiary inner compact-object candidate lists",
       "status": "quarantined",
-      "location": "spikes/gaia-dr4-wide-binaries/outputs/_quarantined/",
+      "location": "excluded_from_public_release",
       "reason": "Requires joint orbital + AMRF + multi-wavelength vetting before any scientific release claim; excluded from wide-binary gravity catalog releases."
     },
     {
       "id": "QUARANTINE-002",
       "title": "Track C4 3x64 SiLU MLP surrogate (34.5 KB)",
       "status": "quarantined",
-      "location": "spikes/gaia-dr4-wide-binaries/bench/likelihood_mlp.py",
-      "reason": "Failed fail-closed disk-integral normalization audit (max |int_disk P_MLP - Z_pure| = 0.027 > 1e-4, MAP shift 13.4 sigma). Retained only as a negative benchmark control."
+      "location": "excluded_from_public_release",
+      "reason": "Failed fail-closed disk-integral normalization audit (max |int_disk P_MLP - Z_pure| = 0.027 > 1e-4, MAP shift 13.4 sigma). Excluded from production inference."
     }
   ],
   "documented_scope_notes": [
     {
       "id": "SCOPE-001",
-      "title": "Scalar QUMOND+EFE template vs full 3D non-Keplerian orbit integration (RESOLVED in v1.3.0)",
-      "status": "resolved",
-      "notes": "Resolved in gaia-dr4-wb v1.3.0 via exact spectral axisymmetric QUMOND & nonlinear AQUAL PDE solvers (physics/mond_pde.py), batched 4th-order Sundman-Yoshida 3D non-Keplerian orbit integration (likelihood/orbit_sim_jax.py), and non-scale-invariant 7D C^2 cubic B-spline likelihoods (likelihood/grid_bspline_3d.py). On Gaia DR4 (N=4,518), all 12/12 fits in specs/mond_theories_v1p3.json pass fail-closed convergence (0 divergences, max Rhat <= 1.0055): every 3D MOND/AQUAL/MI/isolated theory is decisively disfavored (Delta ln Z = -13.99 to -316.94 vs 3D Newton), continuous AQUAL gives log10(a_0/a_0_fid) = -2.074 +- 0.372, and Galactic-Center parallel vs perpendicular splits are both Newtonian-consistent (+0.261 +- 0.153 vs -0.096 +- 0.146)."
+      "title": "Scalar QUMOND+EFE template vs full 3D non-Keplerian orbit integration (v1.3.0+)",
+      "status": "resolved_with_caveats",
+      "notes": "Addressed in gaia-dr4-wb v1.3.0 via spectral axisymmetric one-body QUMOND & nonlinear AQUAL PDE solvers (Banik & Zhao 2018, Sec. 7.3 approximation; physics/mond_pde.py), batched 4th-order Sundman-Yoshida 3D non-Keplerian orbit integration (likelihood/orbit_sim_jax.py), and non-scale-invariant 7D C^2 cubic B-spline likelihoods (likelihood/grid_bspline_3d.py). Note: preliminary author-reported Gaia DR4 N=4,518 Delta ln Z values from v1.3.0/v1.4.0 predated the v1.4.1 product-Student-t IS proposal-density fix in inference/evidence.py and are pending recomputation alongside the public Gaia DR4 release bundle."
     },
     {
       "id": "SCOPE-002",
       "title": "Polar-Harmonic L2-resident approximation",
       "notes": "C1 Polar-Harmonic (K=8, NR=96) provides 5-10x faster forward passes (0.90s for 32k IS on A100) for fast exploration, but introduces a ~0.076 sigma MAP bias from the sharp Kepler escape-velocity spoke and does not pass strict Gate 1-4 equivalence."
+    },
+    {
+      "id": "SCOPE-003",
+      "title": "6D/7D B-spline error-grid clamping & heuristic control theories",
+      "notes": "The 6D/7D B-spline measurement-error axis SIG_GRID spans [0.020, 0.120] in dimensionless sigma_v_tilde (clamping pairs outside that range); inner 3D shells clamp at a_N / a_0 = 31.6 with a 0.65 * GM/s^2 local shell mapping. The control theories newton_tides (static Galactic tidal tensor omitting rotating-frame Coriolis forces) and mi_mond (isotropic algebraic EFE proxy) are explicitly heuristic controls rather than full rotating-frame or nonlocal time-history solvers."
     }
   ]
 }

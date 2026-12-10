@@ -14,7 +14,7 @@ uv run python replications/banik_zhao_2018/reproduce_banik_zhao_2018.py
 
 At the Solar-circle Galactic external field $g_{\mathrm{ext}} = 1.785\,a_0$ ($v_{c,\odot} = 232.8\text{ km s}^{-1}$, $R_0 = 8.2\text{ kpc}$, McMillan 2017), Banik & Zhao (2018, Table 3) report exact asymptotic angle-averaged gravity boosts $\eta = \frac{1}{2}\int_{-1}^{1} \frac{g_r(r,\mu)}{g_{N,r}(r)}\,d\mu$ for all three standard interpolating functions (`Standard`, `Simple`, `MLS`) under both **QUMOND** (Eq. 16 / Milgrom 2010 Eq. 57: $\eta = \nu_{\mathrm{ext}}(1 + K_0/3)$) and **nonlinear AQUAL** (Eq. 35: $\eta = \frac{\tan^{-1}\sqrt{L_0}}{\mu_{\mathrm{ext}}\sqrt{L_0}}$).
 
-Evaluating our independent 2D spectral PDE solutions (`mond_pde.py`) at $r = 12\,r_M$ ($a_N / a_0 = 0.0069 \ll g_{\mathrm{ext}}/a_0$) via 32-point Gauss–Legendre quadrature reproduces **all 9 published entries to `0.000% – 0.005%` (4 decimal places exact)**:
+Evaluating our independent 2D spectral PDE solutions (`mond_pde.py`, standard dominant-mass axisymmetric one-body MOND approximation; Banik & Zhao 2018, §7.3) at $r = 12\,r_M$ ($a_N / a_0 = 0.0069 \ll g_{\mathrm{ext}}/a_0$) via 32-point Gauss–Legendre quadrature reproduces **all 9 published entries to `0.000% – 0.005%` (within 1 ULP in the 4th decimal place)**:
 
 | Interpolating Function | Formulation | $\nu_{\mathrm{ext}}$ (Ours) | $\nu_{\mathrm{ext}}$ (BZ18 Table 3) | $\eta_{\mathrm{PDE}}$ ($r=12\,r_M$) | $\eta$ (BZ18 Table 3) | Rel. Error | $g_{\mathrm{pol}}/g_{\mathrm{eq}}$ (PDE) | $g_{\mathrm{pol}}/g_{\mathrm{eq}}$ (Analytic) | PDE Residual |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -65,7 +65,7 @@ Integrating `4,096` isotropic 3D orbits (`e ∈ [0.005, 0.995]`, 7D Sobol QMC ph
 
 ### Key Cross-Checks Against Published Literature
 1. **Banik et al. (2024, MNRAS 527, 4573, Table 4) — `MLS` vs. `Simple` equivalent $\alpha_{\mathrm{grav}}$ (`0.88`):**
-   - From PDE $\frac{\sqrt{\eta_{\mathrm{MLS}}} - 1}{\sqrt{\eta_{\mathrm{Simple}}} - 1}$: **`0.8824`**
+   - From our spectral PDE $\frac{\sqrt{\eta_{\mathrm{MLS,PDE}}} - 1}{\sqrt{\eta_{\mathrm{Simple,PDE}}} - 1}$: **`0.8821`** (analytic `BZ18_TABLE3` reference: `0.8824`)
    - From full 3D orbital $\frac{\langle\tilde{v}\rangle_{\mathrm{MLS}}/\langle\tilde{v}\rangle_N - 1}{\langle\tilde{v}\rangle_{\mathrm{Simple}}/\langle\tilde{v}\rangle_N - 1}$: **`0.8752`** (published Table 4: **`0.88`**)
 2. **Banik & Zhao (2018, Sec. 4) — Maximum sky-projected velocity envelope:**
    - Newton (`e <= 0.995`): `v_max = 1.3993` (analytic escape envelope $\sqrt{2} = 1.4142$).

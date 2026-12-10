@@ -1,28 +1,31 @@
-"""Replication: Side-by-Side Gaia DR3 Wide-Binary Gravity (Banik+24 vs. Chae 2023/2024)
+"""Common-Likelihood Gaia DR3 Cut-Sensitivity Study (Banik+24 vs. Chae 2023/2024)
   - Banik, Pittordis, Sutherland et al. (2024, MNRAS 527, 4573)
-  - Chae (2023, ApJ 952, 128) & Chae (2024, ApJ 960, 114; Zenodo doi:10.5281/zenodo.8416435)
-  - Answering Desmond, Hees & Famaey (2024, MNRAS 530, 1781) on 100% public Gaia DR3 data (no NAS)
+  - Chae (2023, ApJ 952, 128) & Chae (2024, ApJ 960, 114; Zenodo 10986733 & 10062232)
 
-Runs the EXACT SAME fail-closed `gaia-dr4-wb` + `<meganuts/meganuts.cuh>` 6D V5.5 (`alpha_grav`) and
-7D full 3D non-Keplerian PDE (`newton`, `qumond_mls`, `aqual_mls`) Bayesian hierarchical models across:
-  1. `banik24_2_30kau` : Banik+24 exact 2-30 kAU window + `sig_vt < 0.1 max(1, vt/2)`, `RUWE < 1.4`
-  2. `banik24_anchor`  : Same Banik+24 cuts extended to 0.5-30 kAU Newtonian anchor (`N = 20,284`)
-  3. `chae23_main`     : Chae (2023) `0.5-30 kAU`, `RUWE < 1.2`, `rel_pm < 0.01`, `rel_d < 0.01`, no `sig_vt` cut (`N = 13,076`)
-  4. `chae24_purewb`   : Chae (2024) official Zenodo `gaia_dr3_MSMS_purewb.csv` (`0.5-30 kAU`, `N = 1,137`)
+Runs the same fail-closed `gaia-dr4-wb` + `<meganuts/meganuts.cuh>` 6D V5.5 (`alpha_grav`) and
+7D full 3D non-Keplerian PDE (`newton`, `qumond_mls`, `aqual_mls`) Bayesian hierarchical models
+(with Gaia DR3 `2.83 yr` baseline and exact 3D spherical perspective subtraction) across four
+harmonized public Gaia DR3 cut subsamples:
+  1. `banik24_2_30kau` : `2-30 kAU`, `sig_vt < 0.1 max(1, vt/2)`, `RUWE < 1.4`, `R_chance < 0.01`, `M_G in [4, 14]`, `v_tilde < 2.5`
+  2. `banik24_anchor`  : Same cuts extended to `0.5-30 kAU` Newtonian anchor
+  3. `chae23_main`     : `0.5-30 kAU`, `RUWE < 1.2`, vector `rel_pm < 0.01`, `rel_d < 0.01`, no `sig_vt` cut
+  4. `chae24_purewb`   : Chae (2024) revised Zenodo `10062232` `gaia_dr3_MSMS_purewb_revised.csv` (`0.5-30 kAU`, `v_tilde < 2.5`)
 
-Also includes Tier-0 synthetic injection-recovery positive & negative controls:
-  - Synthetic Newton (`alpha_grav = 0.0`) -> must reject MOND (`Delta ln Z < -5`)
-  - Synthetic True 3D Nonlinear AQUAL-MLS (`simulate_3d_orbit_library('aqual_mls')`) -> must detect AQUAL (`Delta ln Z > +10`)
+Also includes Tier-0 clean binary-only (`f_triple = 0`) synthetic injection-recovery positive & negative controls:
+  - Synthetic Newton (`alpha_grav = 0.0`) -> must favor Newton (`Delta ln Z < 0`, `|alpha_grav| < 0.25`)
+  - Synthetic 3D Nonlinear AQUAL-MLS (`simulate_3d_orbit_library('aqual_mls')`) -> must detect AQUAL (`Delta ln Z > +10`)
 
 Usage:
     uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode verify
-    uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode real [--cuda] [--json out.json]
+    uv run python replications/dr3_banik24_vs_chae24/reproduce_dr3_gravity.py --mode real [--samples banik24_2_30kau,chae24_purewb] [--cuda] [--json out.json]
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import time
 import urllib.request
 from pathlib import Path
@@ -36,11 +39,28 @@ from gaia_dr4_wb.likelihood.grid_bspline import build_pure_kepler_6d_beta_tables
 from gaia_dr4_wb.likelihood.grid_bspline_3d import build_mond3d_7d_tables
 from gaia_dr4_wb.likelihood.orbit_sim_jax import simulate_3d_orbit_library
 from gaia_dr4_wb.physics.constants import A0_MOND, AU_M, GM_SUN
+from gaia_dr4_wb.physics.kinematics import compute_pair_kinematics
 
-CACHE_DIR = Path.home() / ".cache" / "silicon-to-sky" / "dr3_chae24"
-ZENODO_BASE = "https://zenodo.org/api/records/8416435/files"
+CACHE_DIR = Path.home() / ".cache" / "silicon-to-sky" / "dr3_chae24_revised"
+DR3_BASELINE_YR = 2.83  # Gaia DR3 34-month astrometric baseline
 
-# Verbatim published headline benchmarks
+# Corrected Chae (2024) Zenodo archives with pinned MD5 checksums:
+#   - 10986733: RUWE-fixed full d<=200 pc catalog (fixes misassigned RUWE in early Zenodo 8416435)
+#   - 10062232: Revised ApJ 960, 114 pure-wide-binary catalog
+ZENODO_ASSETS: dict[str, tuple[str, str, int]] = {
+    "gaia_dr3_MSMS_d200pc_ruwe.csv": (
+        "https://zenodo.org/api/records/10986733/files/gaia_dr3_MSMS_d200pc_ruwe.csv/content",
+        "1b6c5063163a4e6c07043d13aeb70f55",
+        30_000_000,
+    ),
+    "gaia_dr3_MSMS_purewb_revised.csv": (
+        "https://zenodo.org/api/records/10062232/files/gaia_dr3_MSMS_purewb_revised.csv/content",
+        "fbcef1865239f5cbb4e7641e33b4a727",
+        1_000_000,
+    ),
+}
+
+# Published headline numbers for reference (note: cuts & likelihoods differ from our common-likelihood comparison)
 PUBLISHED_DR3_BENCHMARKS = {
     "banik24_nominal": {
         "paper": "Banik et al. (2024, MNRAS 527, 4573, Table 3)",
@@ -58,8 +78,8 @@ PUBLISHED_DR3_BENCHMARKS = {
         "verdict": "10 sigma low-acceleration anomaly with self-calibrated f_multi",
     },
     "chae24_purewb": {
-        "paper": "Chae (2024, ApJ 960, 114, Abstract & Zenodo 8416435)",
-        "n_pub_zenodo_csv": 1558,
+        "paper": "Chae (2024, ApJ 960, 114, Abstract & Zenodo 10062232)",
+        "n_pub_revised_csv": 2463,
         "gamma_g_wide": 1.49,
         "gamma_g_hi": 0.21,
         "gamma_g_lo": 0.19,
@@ -69,53 +89,56 @@ PUBLISHED_DR3_BENCHMARKS = {
 
 
 # ---------------------------------------------------------------------------
-# 1. Public Zenodo 8416435 Gaia DR3 Downloader & Schema Adapter
+# 1. Public Zenodo (10986733 & 10062232) Gaia DR3 Downloader & Schema Adapter
 # ---------------------------------------------------------------------------
 
 
-def fetch_chae24_zenodo_files(force: bool = False) -> tuple[Path, Path]:
-    """Download official Gaia DR3 CSVs from Zenodo doi:10.5281/zenodo.8416435 (cached locally)."""
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    p_all = CACHE_DIR / "gaia_dr3_MSMS_d200pc.csv"
-    p_pure = CACHE_DIR / "gaia_dr3_MSMS_purewb.csv"
+def _md5_file(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
-    for fname, dest, min_bytes in (
-        ("gaia_dr3_MSMS_purewb.csv", p_pure, 500_000),
-        ("gaia_dr3_MSMS_d200pc.csv", p_all, 30_000_000),
-    ):
-        if dest.exists() and not force and dest.stat().st_size > min_bytes:
-            continue
-        url = f"{ZENODO_BASE}/{fname}/content"
-        tmp = dest.with_suffix(".csv.tmp")
-        urllib.request.urlretrieve(url, tmp)
-        tmp.replace(dest)
-    return p_all, p_pure
+
+def fetch_chae24_zenodo_files(force: bool = False) -> tuple[Path, Path]:
+    """Download & MD5-verify corrected Gaia DR3 CSVs from Zenodo 10986733 & 10062232."""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    for fname, (url, expected_md5, min_bytes) in ZENODO_ASSETS.items():
+        dest = CACHE_DIR / fname
+        if not (dest.exists() and not force and dest.stat().st_size > min_bytes and _md5_file(dest) == expected_md5):
+            tmp = dest.with_suffix(".csv.tmp")
+            urllib.request.urlretrieve(url, tmp)
+            got_md5 = _md5_file(tmp)
+            if got_md5 != expected_md5:
+                tmp.unlink(missing_ok=True)
+                raise ValueError(f"MD5 mismatch for {fname}: expected {expected_md5}, got {got_md5}")
+            tmp.replace(dest)
+        paths[fname] = dest
+    return paths["gaia_dr3_MSMS_d200pc_ruwe.csv"], paths["gaia_dr3_MSMS_purewb_revised.csv"]
 
 
 def adapt_dr3_csv_to_wb_catalog(df_raw: pd.DataFrame) -> pd.DataFrame:
-    """Convert Chae (2024) Gaia DR3 Zenodo CSV into the exact `gaia_dr4_wb` catalog schema.
+    """Convert Chae (2024) Gaia DR3 Zenodo CSV into the `gaia_dr4_wb` schema with exact 3D perspective subtraction.
 
-    Uses Gaia DR3 astrometry (`RA, DEC, pmra, pmdec, d_pc`) and Chae's dust-corrected masses
-    (`M1, M2`), setting realistic Gaia DR3 (RUWE-only, non-epoch) inner-triple sensitivity floors.
+    Uses `compute_pair_kinematics` (including Gaia DR3 RVs where available, with graceful NaN fallback)
+    and total proper-motion vector relative errors, plus realistic Gaia DR3 (RUWE-only, non-epoch)
+    inner-triple sensitivity floors.
     """
     d1 = df_raw["d1[pc]"].to_numpy(dtype=np.float64)
     d2 = df_raw["d2[pc]"].to_numpy(dtype=np.float64)
     ed1 = df_raw["d1_err[pc]"].to_numpy(dtype=np.float64)
     ed2 = df_raw["d2_err[pc]"].to_numpy(dtype=np.float64)
-    w1 = 1.0 / np.maximum(ed1**2, 1e-12)
-    w2 = 1.0 / np.maximum(ed2**2, 1e-12)
-    d_pc = (w1 * d1 + w2 * d2) / (w1 + w2)
+    plx1 = 1000.0 / np.maximum(d1, 1e-6)
+    plx2 = 1000.0 / np.maximum(d2, 1e-6)
+    plx1_err = 1000.0 * ed1 / np.maximum(d1 * d1, 1e-6)
+    plx2_err = 1000.0 * ed2 / np.maximum(d2 * d2, 1e-6)
 
     ra1 = df_raw["RA1[deg]"].to_numpy(dtype=np.float64)
     dec1 = df_raw["DEC1[deg]"].to_numpy(dtype=np.float64)
     ra2 = df_raw["RA2[deg]"].to_numpy(dtype=np.float64)
     dec2 = df_raw["DEC2[deg]"].to_numpy(dtype=np.float64)
-    dec_mid = 0.5 * (dec1 + dec2)
-    dra = ((ra2 - ra1 + 180.0) % 360.0 - 180.0) * np.cos(np.deg2rad(dec_mid))
-    ddec = dec2 - dec1
-    s_deg = np.hypot(dra, ddec)
-    ux = dra / np.maximum(s_deg, 1e-15)
-    uy = ddec / np.maximum(s_deg, 1e-15)
 
     pmra1 = df_raw["mu1ra[mas/yr]"].to_numpy(dtype=np.float64)
     epmra1 = df_raw["mu1ra_err[mas/yr]"].to_numpy(dtype=np.float64)
@@ -126,40 +149,55 @@ def adapt_dr3_csv_to_wb_catalog(df_raw: pd.DataFrame) -> pd.DataFrame:
     pmde2 = df_raw["mu2dec[mas/yr]"].to_numpy(dtype=np.float64)
     epmde2 = df_raw["mu2dec_err[mas/yr]"].to_numpy(dtype=np.float64)
 
-    # 1 mas/yr * 1 pc = 4.740470463533348e-3 km/s
-    k_vel = 4.740470463533348e-3 * d_pc
-    vx = k_vel * (pmra2 - pmra1)
-    vy = k_vel * (pmde2 - pmde1)
-    v_par = vx * ux + vy * uy
-    v_perp = -vx * uy + vy * ux
-    v_sky = np.hypot(v_par, v_perp)
+    n = len(df_raw)
+    zeros = np.zeros(n, dtype=np.float64)
+    rv1 = df_raw["RV1[km/s]"].to_numpy(dtype=np.float64) if "RV1[km/s]" in df_raw.columns else np.full(n, np.nan)
+    rv1_e = (
+        df_raw["RV1_err[km/s]"].to_numpy(dtype=np.float64) if "RV1_err[km/s]" in df_raw.columns else np.full(n, np.nan)
+    )
+    rv2 = df_raw["RV2[km/s]"].to_numpy(dtype=np.float64) if "RV2[km/s]" in df_raw.columns else np.full(n, np.nan)
+    rv2_e = (
+        df_raw["RV2_err[km/s]"].to_numpy(dtype=np.float64) if "RV2_err[km/s]" in df_raw.columns else np.full(n, np.nan)
+    )
 
-    svx = k_vel * np.hypot(epmra1, epmra2)
-    svy = k_vel * np.hypot(epmde1, epmde2)
-    sig_par = np.sqrt((svx * ux) ** 2 + (svy * uy) ** 2)
-    sig_perp = np.sqrt((svx * uy) ** 2 + (svy * ux) ** 2)
-    sig_rms = np.sqrt(0.5 * (sig_par**2 + sig_perp**2))
-
-    s_au = df_raw["s[kau]"].to_numpy(dtype=np.float64) * 1000.0
     m1 = df_raw["M1[Msun]"].to_numpy(dtype=np.float64)
     m2 = df_raw["M2[Msun]"].to_numpy(dtype=np.float64)
-    m_tot = m1 + m2
-    v_circ = np.sqrt(GM_SUN * m_tot / (s_au * AU_M)) / 1000.0  # km/s
-    a_n = GM_SUN * m_tot / ((s_au * AU_M) ** 2)
 
-    rel_pm_err = np.maximum.reduce(
-        [
-            epmra1 / np.maximum(np.abs(pmra1), 1e-6),
-            epmde1 / np.maximum(np.abs(pmde1), 1e-6),
-            epmra2 / np.maximum(np.abs(pmra2), 1e-6),
-            epmde2 / np.maximum(np.abs(pmde2), 1e-6),
-        ]
+    kin = compute_pair_kinematics(
+        ra1,
+        dec1,
+        plx1,
+        plx1_err,
+        pmra1,
+        epmra1,
+        pmde1,
+        epmde1,
+        zeros,
+        rv1,
+        rv1_e,
+        ra2,
+        dec2,
+        plx2,
+        plx2_err,
+        pmra2,
+        epmra2,
+        pmde2,
+        epmde2,
+        zeros,
+        rv2,
+        rv2_e,
+        m1,
+        m2,
     )
+
+    # Total proper-motion vector relative error (avoids false rejection when one component crosses 0)
+    pm1_tot = np.maximum(np.hypot(pmra1, pmde1), 1e-6)
+    pm2_tot = np.maximum(np.hypot(pmra2, pmde2), 1e-6)
+    rel_pm_err = np.maximum(np.hypot(epmra1, epmde1) / pm1_tot, np.hypot(epmra2, epmde2) / pm2_tot)
     rel_d_err = np.maximum(ed1 / np.maximum(d1, 1e-6), ed2 / np.maximum(d2, 1e-6))
     d_diff = np.abs(d1 - d2)
     d_diff_lim = np.minimum(4.0 * np.hypot(ed1, ed2), 8.0)
 
-    n = len(df_raw)
     return pd.DataFrame(
         {
             "source_id_1": df_raw["source_id1"].to_numpy(dtype=np.int64),
@@ -169,28 +207,28 @@ def adapt_dr3_csv_to_wb_catalog(df_raw: pd.DataFrame) -> pd.DataFrame:
             "ra_2": ra2,
             "dec_2": dec2,
             "b_gal_1": df_raw["gal_b[deg]"].to_numpy(dtype=np.float64),
-            "d_pc": d_pc,
-            "s_au": s_au,
+            "d_pc": kin["d_pc"],
+            "s_au": kin["s_au"],
             "mass_1": m1,
             "mass_2": m2,
-            "m_tot": m_tot,
+            "m_tot": kin["m_tot"],
             "q_wide": np.minimum(m1, m2) / np.maximum(m1, m2),
             "m_g_1": df_raw["MagG1"].to_numpy(dtype=np.float64),
             "m_g_2": df_raw["MagG2"].to_numpy(dtype=np.float64),
             "bp_rp_1": df_raw["bp_rp1"].to_numpy(dtype=np.float64),
             "bp_rp_2": df_raw["bp_rp2"].to_numpy(dtype=np.float64),
-            "v_par": v_par,
-            "v_perp": v_perp,
-            "v_sky": v_sky,
-            "v_circ": v_circ,
-            "a_n": a_n,
-            "sigma_v_sky_rms": sig_rms,
-            "sig_v_par": sig_par,
-            "sig_v_perp": sig_perp,
-            "vpar_tilde": v_par / v_circ,
-            "vperp_tilde": v_perp / v_circ,
-            "v_tilde": v_sky / v_circ,
-            "sig_vt": sig_rms / v_circ,
+            "v_par": kin["v_par"],
+            "v_perp": kin["v_perp"],
+            "v_sky": kin["v_sky"],
+            "v_circ": kin["v_circ"],
+            "a_n": kin["a_n"],
+            "sigma_v_sky_rms": kin["sigma_v_sky_rms"],
+            "sig_v_par": kin["sig_v_par"],
+            "sig_v_perp": kin["sig_v_perp"],
+            "vpar_tilde": kin["v_par"] / kin["v_circ"],
+            "vperp_tilde": kin["v_perp"] / kin["v_circ"],
+            "v_tilde": kin["v_tilde"],
+            "sig_vt": kin["sigma_v_sky_rms"] / kin["v_circ"],
             "p_bg_prior": np.clip(df_raw["R_chance"].to_numpy(dtype=np.float64), 1e-5, 0.25),
             "R_chance": df_raw["R_chance"].to_numpy(dtype=np.float64),
             "ruwe1": df_raw["ruwe1"].to_numpy(dtype=np.float64),
@@ -213,7 +251,7 @@ def adapt_dr3_csv_to_wb_catalog(df_raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_dr3_cut_samples() -> dict[str, pd.DataFrame]:
-    """Build the four reproducible Banik+24 & Chae (2023/2024) Gaia DR3 samples from Zenodo 8416435."""
+    """Build the four reproducible Banik+24 & Chae (2023/2024) Gaia DR3 samples from Zenodo 10986733 & 10062232."""
     p_all, p_pure = fetch_chae24_zenodo_files()
     df_all = adapt_dr3_csv_to_wb_catalog(pd.read_csv(p_all))
     df_pure = adapt_dr3_csv_to_wb_catalog(pd.read_csv(p_pure))
@@ -296,7 +334,7 @@ def generate_3d_theory_synthetic_catalog(
     n_pairs: int = 1600,
     seed: int = 20261207,
 ) -> pd.DataFrame:
-    """Generate a synthetic DR3 wide-binary catalog directly from 3D PDE orbits (`newton` or `aqual_mls`)."""
+    """Generate a clean binary-only (`f_triple = 0`) synthetic wide-binary catalog directly from 3D PDE orbits (`newton` or `aqual_mls`)."""
     rng = np.random.default_rng(seed)
     a_rm_shells = np.geomspace(0.08, 4.5, 12)
     lib = simulate_3d_orbit_library(
@@ -385,11 +423,11 @@ def generate_3d_theory_synthetic_catalog(
 
 
 def run_verify_mode() -> dict[str, Any]:
-    """Tier-0 offline positive & negative control: recover Newton AND true 3D AQUAL-MLS cleanly."""
+    """Tier-0 offline clean binary-only (`f_triple = 0`) positive & negative control: recover Newton AND 3D AQUAL-MLS."""
     t0 = time.perf_counter()
     tab6 = build_pure_kepler_6d_beta_tables(n_orbits=131_072, seed=20261204, e_max=0.999)
-    tab3d_n = build_mond3d_7d_tables("newton", n_orbits=1024, steps_per_orbit=40, n_snapshots_per_orbit=8)
-    tab3d_a = build_mond3d_7d_tables("aqual_mls", n_orbits=1024, steps_per_orbit=40, n_snapshots_per_orbit=8)
+    tab3d_n = build_mond3d_7d_tables("newton", n_orbits=2048, steps_per_orbit=40, n_snapshots_per_orbit=8)
+    tab3d_a = build_mond3d_7d_tables("aqual_mls", n_orbits=2048, steps_per_orbit=40, n_snapshots_per_orbit=8)
 
     out: dict[str, Any] = {}
     for truth, seed in (("newton", 20261207), ("aqual_mls", 20261208)):
@@ -405,16 +443,25 @@ def run_verify_mode() -> dict[str, Any]:
                 "sampler": "cpp-cpu-nuts",
                 "n_chains": 4,
                 "n_warmup": 80,
-                "n_samples": 250,
+                "n_samples": 400,
                 "fit_beta_e": True,
                 "f_dark_wd_raw": 0.0,
                 "seed": seed,
             }
         )
-        res_a = run_fit_from_spec(df_syn, spec_a, compute_evidence=False, precomputed_tab6=tab6, n_triple_draws=8192)
+        res_a = run_fit_from_spec(
+            df_syn,
+            spec_a,
+            compute_evidence=False,
+            precomputed_tab6=tab6,
+            n_triple_draws=8192,
+            ea_baseline_yr=DR3_BASELINE_YR,
+        )
 
-        # 2. Exact 3D Model Comparison: mond3d_newton vs mond3d_aqual_mls (ln Z Bayes factor!)
+        # 2. 3D Model Comparison: mond3d_newton vs mond3d_aqual_mls (ln Z Bayes factor + IS SE + PSIS k_hat!)
         lnz: dict[str, float] = {}
+        lnz_se: dict[str, float] = {}
+        khat: dict[str, float] = {}
         for theory, t3d in (("newton", tab3d_n), ("aqual_mls", tab3d_a)):
             sp3 = RunSpec.model_validate(
                 {
@@ -431,9 +478,18 @@ def run_verify_mode() -> dict[str, Any]:
                     "seed": seed,
                 }
             )
-            r3 = run_fit_from_spec(df_syn, sp3, compute_evidence=True, precomputed_tab3d=t3d, n_triple_draws=8192)
+            r3 = run_fit_from_spec(
+                df_syn,
+                sp3,
+                compute_evidence=True,
+                precomputed_tab3d=t3d,
+                n_triple_draws=8192,
+                ea_baseline_yr=DR3_BASELINE_YR,
+            )
             assert r3.lnz_marginal is not None
             lnz[theory] = float(r3.lnz_marginal)
+            lnz_se[theory] = float(r3.lnz_se) if r3.lnz_se is not None else float("nan")
+            khat[theory] = float(r3.lnz_psis_khat) if r3.lnz_psis_khat is not None else float("nan")
 
         ag = res_a.parameters["alpha_grav"]
         out[f"truth_{truth}"] = {
@@ -445,6 +501,8 @@ def run_verify_mode() -> dict[str, Any]:
             "lnz_newton": round(lnz["newton"], 2),
             "lnz_aqual_mls": round(lnz["aqual_mls"], 2),
             "delta_lnz_aqual_minus_newton": round(lnz["aqual_mls"] - lnz["newton"], 2),
+            "delta_lnz_se": round(math.hypot(lnz_se["newton"], lnz_se["aqual_mls"]), 3),
+            "max_psis_khat": round(max(khat["newton"], khat["aqual_mls"]), 4),
         }
 
     out["verify_sec"] = round(time.perf_counter() - t0, 2)
@@ -522,7 +580,14 @@ def run_real_dr3_replication(
                 "seed": 20261207,
             }
         )
-        res_a = run_fit_from_spec(df, sp_a, compute_evidence=False, precomputed_tab6=tab6, n_triple_draws=n_trip)
+        res_a = run_fit_from_spec(
+            df,
+            sp_a,
+            compute_evidence=False,
+            precomputed_tab6=tab6,
+            n_triple_draws=n_trip,
+            ea_baseline_yr=DR3_BASELINE_YR,
+        )
         s_out["models"]["model_a_alpha_grav"] = _summarize_fit(res_a)
 
         # Full 3D Non-Keplerian Models (Newton vs QUMOND-MLS vs 3D AQUAL-MLS)
@@ -544,7 +609,12 @@ def run_real_dr3_replication(
                 }
             )
             r3 = run_fit_from_spec(
-                df, sp3, compute_evidence=True, precomputed_tab3d=tab3d_map[th], n_triple_draws=n_trip
+                df,
+                sp3,
+                compute_evidence=True,
+                precomputed_tab3d=tab3d_map[th],
+                n_triple_draws=n_trip,
+                ea_baseline_yr=DR3_BASELINE_YR,
             )
             s_out["models"][f"mond3d_{th}"] = _summarize_fit(r3)
             if r3.lnz_marginal is not None:
@@ -567,7 +637,14 @@ def run_real_dr3_replication(
                     "n_samples": 600,
                 }
             )
-            res_np = run_fit_from_spec(df, sp_np, compute_evidence=False, precomputed_tab6=tab6, n_triple_draws=n_trip)
+            res_np = run_fit_from_spec(
+                df,
+                sp_np,
+                compute_evidence=False,
+                precomputed_tab6=tab6,
+                n_triple_draws=n_trip,
+                ea_baseline_yr=DR3_BASELINE_YR,
+            )
             s_out["numpyro_baseline_model_a"] = _summarize_fit(res_np)
 
         results["samples"][sname] = s_out
@@ -600,14 +677,22 @@ def _summarize_fit(res: FitResult) -> dict[str, Any]:
         "converged": bool(res.gate.converged),
         "failure_reasons": list(res.gate.failure_reasons),
         "log_evidence": round(float(res.lnz_marginal), 3) if res.lnz_marginal is not None else None,
-        "psis_khat": float(res.gate.psis_khat) if res.gate.psis_khat is not None else None,
+        "log_evidence_se": round(float(res.lnz_se), 4) if res.lnz_se is not None else None,
+        "psis_khat": float(res.lnz_psis_khat if res.lnz_psis_khat is not None else res.gate.psis_khat)
+        if (res.lnz_psis_khat is not None or res.gate.psis_khat is not None)
+        else None,
         "params": params,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Banik+24 vs. Chae (2023/2024) Gaia DR3 wide-binary replication.")
+    parser = argparse.ArgumentParser(
+        description="Common-likelihood Gaia DR3 wide-binary cut-sensitivity study (Banik+24 vs. Chae 2023/2024)."
+    )
     parser.add_argument("--mode", choices=("verify", "real"), default="verify")
+    parser.add_argument(
+        "--samples", type=str, default=None, help="Comma-separated subset of DR3 samples for --mode real"
+    )
     parser.add_argument("--cuda", action="store_true")
     parser.add_argument("--no-baseline", action="store_true")
     parser.add_argument("--json", type=Path, default=None)
@@ -618,11 +703,13 @@ def main() -> None:
         print(json.dumps(res, indent=2))
         tn = res["truth_newton"]
         ta = res["truth_aqual_mls"]
-        assert abs(tn["alpha_grav_mean"] - 0.0) < 0.25 and tn["delta_lnz_aqual_minus_newton"] < 0.0, tn
+        assert abs(tn["alpha_grav_mean"] - 0.0) < 0.25 and tn["delta_lnz_aqual_minus_newton"] < -5.0, tn
         assert ta["alpha_grav_mean"] > 0.65 and ta["delta_lnz_aqual_minus_newton"] > 10.0, ta
-        print("\nALL TIER-0 SYNTHETIC NEWTON & 3D AQUAL-MLS INJECTION-RECOVERY GATES PASSED.")
+        assert tn["max_psis_khat"] < 0.50 and ta["max_psis_khat"] < 0.50, (tn, ta)
+        print("\nALL TIER-0 CLEAN BINARY-ONLY SYNTHETIC NEWTON & 3D AQUAL-MLS GATES PASSED.")
     else:
-        res = run_real_dr3_replication(use_cuda=args.cuda, run_numpyro_baseline=not args.no_baseline)
+        only = [s.strip() for s in args.samples.split(",") if s.strip()] if args.samples else None
+        res = run_real_dr3_replication(use_cuda=args.cuda, run_numpyro_baseline=not args.no_baseline, only_samples=only)
         if args.json is not None:
             args.json.parent.mkdir(parents=True, exist_ok=True)
             args.json.write_text(json.dumps(res, indent=2) + "\n", encoding="utf-8")

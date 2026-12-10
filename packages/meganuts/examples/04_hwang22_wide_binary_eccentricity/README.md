@@ -36,12 +36,12 @@ Data are fetched automatically on demand from the public **El-Badry, Rix & Heint
 | `[3.50, 4.00]` | `7,570 / 7,570` | `+1.32 (+0.09 / -0.08)` | `+1.326` (`+0.006`) | `+1.239 (+0.080 / -0.085)` |
 | `[4.00, 4.50]` | `2,301 / 2,301` | `+1.17 (+0.14 / -0.15)` | `+1.179` (`+0.009`) | `+1.090 (+0.138 / -0.142)` |
 
-> **Numerical Audit Finding:** Inspecting Hwang+22's published `grid_data/data.npy` confirms their integral used a left-endpoint Riemann sum on `e = 0.00, 0.01, ..., 0.99` (`Δe = 0.01`), omitting the `e ∈ (0.99, 1.00]` tail where $(1+\alpha)e^\alpha$ and the $\gamma \approx 0^\circ/180^\circ$ spike concentrate. Matching their discrete grid reproduces all 8 Table 1 bins to `0.00–0.01` (posterior mode matches `7/8` bins to `0.00`); integrating continuously over `[0, 1]` via 64-pt Gauss–Legendre shifts the superthermal bins uniformly by `Δα ≈ -0.05` to `-0.08`, confirming the qualitative superthermal transition (`> 10^3 AU`) while quantifying a `~1.5σ` quadrature-endpoint shift.
+> **Numerical Audit Finding:** Emulating Hwang+22's documented `e = 0.00, 0.01, ..., 0.99` (`Δe = 0.01`) discrete left-endpoint Riemann grid with our first-principles QMC kernel (without loading their binary `data.npy`) reproduces all 8 Table 1 bins to `0.001–0.009` (posterior mode matches `7/8` bins to `0.00`). By contrast, integrating continuously over `[0, 1]` via normalized 64-pt Gauss–Legendre (which includes the `e ∈ (0.99, 1.00]` tail where $(1+\alpha)e^\alpha$ and the $\gamma \approx 0^\circ/180^\circ$ spike concentrate) shifts the superthermal bins uniformly by `Δα ≈ -0.05` to `-0.08`, confirming the qualitative superthermal transition (`> 10^3 AU`) while quantifying a `~1.5σ` quadrature-endpoint shift.
 
-### B. Hwang+22 Eq. (29) Unbinned Continuous Hierarchical Fit (`N = 77,487`, `D = 4`)
+### B. New Unbinned Continuous Hierarchical Fit to Hwang+22 Eq. (29) (`N = 77,487`, `D = 4`)
 
-Fitting $\alpha(w_i) = A\tanh((w_i - B)/C) + D$ directly to all `77,487` unbinned pairs (with weakly informative priors on orthogonal asymptotes $\alpha_{\mathrm{lo}}, \alpha_{\mathrm{hi}}, B, \log C$) yields:
-- $A = 0.770^{+0.158}_{-0.168}$, $B = 2.171^{+0.162}_{-0.141}$, $C = 0.731^{+0.133}_{-0.179}$, $D = 0.515^{+0.163}_{-0.141}$ (reproducing the identical curve across `log10(s/AU) ∈ [1.75, 4.25]` while exposing the `(A, B, D)` correlation below `100 AU` that Hwang+22's point curve fit `A=1.25, B=1.87, C=0.88, D=0.12` fixed by clipping at `w < 1.78`).
+As a new unbinned extension of Hwang+22's binned curve fit, fitting $\alpha(w_i) = A\tanh((w_i - B)/C) + D$ directly to all `77,487` unbinned pairs (with weakly informative priors on orthogonal asymptotes $\alpha_{\mathrm{lo}}, \alpha_{\mathrm{hi}}, B, \log C$) yields:
+- $A = 0.770^{+0.158}_{-0.168}$, $B = 2.171^{+0.162}_{-0.141}$, $C = 0.731^{+0.133}_{-0.179}$, $D = 0.515^{+0.163}_{-0.141}$ (capturing a similar monotonic transition across `log10(s/AU) ∈ [1.75, 4.25]` while exposing the `(A, B, D)` degeneracy below `100 AU` that Hwang+22's point curve fit `A=1.25, B=1.87, C=0.88, D=0.12` fixed by clipping at `w < 1.78`). *(Note: on this 4D unbinned posterior, the `BlackJAX` reference recorded `17` divergences while `meganuts` recorded `0` divergences across both chain configurations.)*
 
 ### C. Hwang et al. (2022, ApJL 933, L32) Wide Twin Binaries (`400–1000 AU`, $|\Delta G| < 0.25$, `N = 2,029`)
 
@@ -69,8 +69,8 @@ All frameworks run in **FP64** on the **exact same whitened `z`-space** (`u = u_
 | **Table 1 Binned** (`N=77,487, D=8`) | **`meganuts` CUDA** (`64×1000`) | **`2.71s`** | `64,000` | **`23,664`** | — | `1.0000` / `0` | `3.3e-11 / 2.6e-12` | — | — | — |
 | | `BlackJAX` GPU | `84.01s` | `40,000` | `476` | **`49.7×`** | `1.0000` / `0` | — | `0.0039 / 0.0088` | `0.5115` | **5/5 PASS** |
 | | `NumPyro` GPU | `133.44s` | `40,000` | `300` | **`78.9×`** | `1.0000` / `0` | — | `0.0097 / 0.0136` | `0.4981` | **5/5 PASS** |
-| **Eq. 29 Unbinned** (`N=77,487, D=4`) | **`meganuts` CUDA** (`64×1000, w=400`) | **`6.08s`** | `30,141` | **`4,958`** | **`5.2×`** | `1.0012` / `0` | `4.7e-11 / 3.5e-14` | `0.0068 / 0.0100` | `0.5097` | **5/5 PASS** |
-| | **`meganuts` CUDA** (`108×600, w=100`) | **`3.52s`** | `34,709` | **`9,867`** | **`10.3×`** | `1.0019` / `0` | `4.7e-11 / 3.5e-14` | `0.0079 / 0.0109` | `0.5081` | **5/5 PASS** |
+| **Eq. 29 Unbinned** (`N=77,487, D=4`) | **`meganuts` CUDA** (`64×1000, w=400`) | **`6.08s`** | `30,141` | **`4,958`** | **`5.2×`** | `1.0012` / `0` | `4.7e-11 / 3.5e-14` | `0.0068 / 0.0100` | `0.5097` | 5/5* (`BlackJAX` ref: 17 div) |
+| | **`meganuts` CUDA** (`108×600, w=100`) | **`3.52s`** | `34,709` | **`9,867`** | **`10.3×`** | `1.0019` / `0` | `4.7e-11 / 3.5e-14` | `0.0079 / 0.0109` | `0.5081` | 5/5* (`BlackJAX` ref: 17 div) |
 | | `BlackJAX` GPU (`16×2500, w=400`) | `21.48s` | `20,655` | `962` | — | `1.0002` / `17` | — | — | — | — |
 | **ApJL Twins** (`N=2,029, D=3`) | **`meganuts` CUDA** (`64×1000`) | **`0.155s`** | `18,607` | **`119,848`** | — | `1.0031` / `0` | `1.2e-11 / 2.3e-12` | — | — | — |
 | | `BlackJAX` GPU | `13.10s` | `12,708` | `970` | **`123.5×`** | `1.0009` / `0` | — | `0.0169 / 0.0176` | `0.5091` | 4/5 (`q84` tail `0.0416σ` vs `0.040σ`*) |

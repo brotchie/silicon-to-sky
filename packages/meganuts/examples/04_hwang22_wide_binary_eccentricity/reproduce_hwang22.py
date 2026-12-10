@@ -187,7 +187,7 @@ def _clamped_cubic_bspline_coeffs(
 def get_cached_vr_kernels() -> dict[str, np.ndarray]:
     """Build or load cached 64-pt GL, rank-16 SVD clamped B-spline, and 101-knot twin kernels."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / "kepler_vr_kernels_v4.npz"
+    cache_path = CACHE_DIR / "kepler_vr_kernels_v5.npz"
     if cache_path.exists():
         d = np.load(cache_path)
         return {k: d[k] for k in d.files}
@@ -201,10 +201,13 @@ def get_cached_vr_kernels() -> dict[str, np.ndarray]:
     if max_flat_err > 1e-3:
         raise RuntimeError(f"Jeans thermal flatness oracle failed: max_err={max_flat_err:.3e}")
 
-    # Rank-16 SVD factorization of M(gamma_k, alpha_j) = sum_m P_gl[k,m] w_gl[m] (1+a) e^a
+    # Rank-16 SVD factorization of M(gamma_k, alpha_j) = sum_m P_gl[k,m] W[m,j]
+    # Explicitly normalize W_grid per alpha column so the discrete quadrature integrates to 1.0
+    # even near the integrable singularity alpha -> -1 (e.g., alpha = -0.95).
     alpha_knots = np.linspace(ALPHA_MIN, ALPHA_MAX, N_ALPHA_KNOTS, dtype=np.float64)
     da = float(alpha_knots[1] - alpha_knots[0])
     W_grid = w_gl[:, None] * (1.0 + alpha_knots[None, :]) * (e_gl[:, None] ** alpha_knots[None, :])
+    W_grid /= np.sum(W_grid, axis=0, keepdims=True)
     M_mat = P_gl @ W_grid  # (180, 121)
     U, s, Vt = np.linalg.svd(M_mat, full_matrices=False)
     B_gamma = np.ascontiguousarray(U[:, :N_RANK] * s[None, :N_RANK], dtype=np.float64)  # (180, 16)
@@ -856,6 +859,7 @@ def run_verify_mode() -> dict[str, Any]:
     u_test = np.zeros(8, dtype=np.float64)
     a_test = ALPHA_MIN + ALPHA_SPAN / (1.0 + np.exp(-u_test))
     w_ref = w_gl[None, :] * (1.0 + a_test[:, None]) * (e_gl[None, :] ** a_test[:, None])
+    w_ref /= np.sum(w_ref, axis=1, keepdims=True)
     ll_gl_ref = float(np.sum(np.log(np.sum(K_gl_nm * w_ref[bin_id], axis=1))))
     jax_b = make_jax_binned_logp(C_svd_nr, bin_id, V_kr)
     lp_prior_0 = 8.0 * (math.log(ALPHA_SPAN) - 2.0 * math.log(2.0))
@@ -1308,15 +1312,30 @@ def run_real_replication(
         )
         hbj_b = meganuts.split_rhat_ess_bulk_tail(bj_b)
         hnp_b = meganuts.split_rhat_ess_bulk_tail(np_b)
+        # Pointwise Gate 1 oracle checks (candidate C++/CUDA vs. JAX reference)
+        rng_g1 = np.random.default_rng(20261209)
+        vg_b_ref = jax.jit(jax.value_and_grad(jax_b))
+        pts_b_g1 = wh_b["u_map"][None, :] + rng_g1.normal(0.0, 1.0, size=(8, 8)) @ wh_b["L_chol"].T
+        g1_b_real = meganuts.check_gate1_pointwise(
+            _cpp_b_vg,
+            lambda x: (float(vg_b_ref(jnp.asarray(x))[0]), np.asarray(vg_b_ref(jnp.asarray(x))[1], dtype=np.float64)),
+            pts_b_g1,
+            tol_ll=1e-8,
+            tol_grad=1e-8,
+        )
         eq_b_vs_bj = meganuts.evaluate_5gate_equivalence(
             bj_b.reshape(-1, 8),
             cand_chains_3d=s_b,
             n_divergences=div_b,
+            ref_n_divergences=div_bjb,
+            gate1_result=g1_b_real,
         )
         eq_b_vs_np = meganuts.evaluate_5gate_equivalence(
             np_b.reshape(-1, 8),
             cand_chains_3d=s_b,
             n_divergences=div_b,
+            ref_n_divergences=div_npb,
+            gate1_result=g1_b_real,
         )
 
         jax_c = make_jax_continuous_logp(C_svd_nr, log_s, V_kr)
@@ -1331,10 +1350,21 @@ def run_real_replication(
             seed=20261211,
         )
         hbj_c = meganuts.split_rhat_ess_bulk_tail(bj_c)
+        vg_c_ref = jax.jit(jax.value_and_grad(jax_c))
+        pts_c_g1 = wh_c["u_map"][None, :] + rng_g1.normal(0.0, 1.0, size=(8, 4)) @ wh_c["L_chol"].T
+        g1_c_real = meganuts.check_gate1_pointwise(
+            _cpp_c_vg,
+            lambda x: (float(vg_c_ref(jnp.asarray(x))[0]), np.asarray(vg_c_ref(jnp.asarray(x))[1], dtype=np.float64)),
+            pts_c_g1,
+            tol_ll=1e-8,
+            tol_grad=1e-8,
+        )
         eq_c_vs_bj = meganuts.evaluate_5gate_equivalence(
             bj_c.reshape(-1, 4),
             cand_chains_3d=s_c,
             n_divergences=div_c,
+            ref_n_divergences=div_bjc,
+            gate1_result=g1_c_real,
         )
 
         jax_t = make_jax_twin_logp(C_tw_soa, K_tw_norm)
@@ -1356,10 +1386,21 @@ def run_real_replication(
             seed=20261212,
         )
         hbj_t = meganuts.split_rhat_ess_bulk_tail(bj_t)
+        vg_t_ref = jax.jit(jax.value_and_grad(jax_t))
+        pts_t_g1 = wh_t["u_map"][None, :] + rng_g1.normal(0.0, 1.0, size=(8, 3)) @ wh_t["L_chol"].T
+        g1_t_real = meganuts.check_gate1_pointwise(
+            _cpp_t_vg,
+            lambda x: (float(vg_t_ref(jnp.asarray(x))[0]), np.asarray(vg_t_ref(jnp.asarray(x))[1], dtype=np.float64)),
+            pts_t_g1,
+            tol_ll=1e-8,
+            tol_grad=1e-8,
+        )
         eq_t_vs_bj = meganuts.evaluate_5gate_equivalence(
             bj_t.reshape(-1, 3),
             cand_chains_3d=s_t,
             n_divergences=div_t,
+            ref_n_divergences=div_bjt,
+            gate1_result=g1_t_real,
         )
 
         baselines = {

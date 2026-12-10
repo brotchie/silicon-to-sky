@@ -2,6 +2,15 @@
 
 All notable changes to `silicon-to-sky` and its workspace packages are documented here.
 
+## [0.4.1] — Pre-Release Scientific Audit & Correctness Remediation (2026-12-09)
+
+### Statistical, Numerical & Fail-Closed Fixes
+- **Importance-Sampling Proposal Density Fix (`gaia_dr4_wb/inference/evidence.py`, `samplers.py`, `nuts_runner.py`):** Replaced mismatched radial multivariate-$t$ log-density with the exact product-of-univariate-$t$ log-density matching scrambled Sobol `student_t.ppf` draws (`sample_sobol_product_student_t`), eliminating a `-0.386` bias on normalized 7D Gaussians (`|ln Z - 0| < 0.025` oracle gated), adding Monte Carlo `lnz_se`, and propagating `lnz_psis_khat` into `FitResult` & `ConvergenceGate` (with `NaN`/`inf` fail-closed guards).
+- **Fail-Closed 5-Gate Verifier (`meganuts/verify.py`, `meganuts/cli.py`):** Fixed `evaluate_5gate_equivalence` so omitted Gate 1 fails closed by default (`require_gate1=True`), added Vehtari et al. (2021) folded rank-normalized split-$\hat{R}$, rejected frozen/zero-variance chains (`rhat = inf, ess = 0`), and added optional `ref_n_divergences` gating.
+- **Gaia DR4 RVS `bit 9` (`512`) Hygiene (`gaia_dr4_epochs/constants.py`, `rvs_kernels.py`, `docs/gaia-dr4-epoch-systematics.md`):** Renamed `RV_BIT_SOLAR_LIKE_OK` → `RV_BIT_OUTLIER_PROB = 512` (ESA DR4 outlier-probability invalidation flag) and defaulted `fit_rv_epochs` to strict `rv_invalid_reason == 0`.
+- **Catalog Pipeline, TAP I/O, Triples & Checksums (`gaia_dr4_wb`, `gaia_dr4_io`):** Replaced 3D Euclidean pair search in `pair_finder.py` with distance-shelled 2D unit-sphere angular KDTree + parallax-consistency filtering; added NaN-safe RV handling in `compute_pair_kinematics`; expanded `CDNRangeStore.query_sources` default TAP columns; made NaNs inside present quality columns fail closed in `apply_calibrated_cut_ladder`; made empty `checksums.sha256` fail closed in `wb catalog fetch-bundle`; generalized triple `Z_trip(vt_max)` and parameterized `ea_baseline_yr`.
+- **Replications & Honest Framing (`replications/`, `examples/04_hwang22_*`, `README.md`):** Normalized Gauss–Legendre power-law weights in `reproduce_hwang22.py` (fixing `alpha -> -1` quadrature integration) and wired real Gate 1 checks; switched DR3 cut-sensitivity study to MD5-verified corrected Zenodo archives (`10986733` RUWE-fixed + `10062232` revised purewb) with exact 3D perspective subtraction, vector `rel_pm_err`, Gaia DR3 `2.83 yr` baseline, and `--samples` CLI flag; removed a misattributed citation title and framed preliminary DR4 results transparently.
+
 ## [0.4.0] — `gaia-dr4-wb 1.4.0` (2026-12-07)
 
 ### Highlights — 7D MOND CUDA/C++17 Megakernel + Zero-Overhead GPU Startup Path
@@ -12,8 +21,8 @@ All notable changes to `silicon-to-sky` and its workspace packages are documente
 - **GPU-Lifted Pre-NUTS Startup Elimination (6D V5.5 & 7D MOND):**
   - **GPU HBM2e Tile-Transpose + Zero-Copy `__cuda_array_interface__` Handoff:** Eliminated single-threaded host tile transpose (`~1.5s → 72 ms` for 6D V5.5; **`16.4 ms`** zero-copy from GPU-resident JAX `p7_T` for 7D MOND) + context reuse via `update_data` (`7.7 ms`).
   - **Zero-JAX-JIT GPU `eval_batch` MAP + Parallel `2D`-Block FD Hessian + Marginal $\ln Z$:** `compute_map_and_whitening_megakernel` (`~2.5s → 139 ms` on 6D V5.5) and `compute_marginal_lnz_megakernel` (`2,048` draws in **`80–92 ms`** on GPU vs. `~10s` in JAX, `0.0000` parity).
-- **Certified Full 12-Spec Gaia DR4 Megakernel Run (`specs/mond_theories_v1p3.json`):**
-  - Switched all 10 `mond3d_*` specs to `cuda-megakernel` (`108 × 200 = 21,600` draws/theory = `259,200` total exact draws), achieving **`12/12` CONVERGED (`0` divergences, `R̂ <= 1.0070`, `ESS = 10,517–21,600`)** in a single Modal A100 run (`$0.29` total incl. cold-start `nvcc` compilation + all 9 3D orbit simulations).
+- **Preliminary Author-Reported 12-Spec Gaia DR4 Megakernel Run (`specs/mond_theories_v1p3.json`):**
+  - Switched all 10 `mond3d_*` specs to `cuda-megakernel` (`108 × 200 = 21,600` draws/theory = `259,200` total draws), achieving `12/12` CONVERGED (`0` divergences, `R̂ <= 1.0070`, `ESS = 10,517–21,600`) in a single Modal A100 run (`$0.29` total incl. cold-start `nvcc` compilation + all 9 3D orbit simulations). *(Note: DR4 marginal evidence `Δln Z` values below from v0.3.0/v0.4.0 predated the v0.4.1 `evidence.py` proposal-density fix and are pending recomputation alongside the hosted DR4 bundle.)*
 
 ## [0.3.0] — `gaia-dr4-wb 1.3.0` (2026-12-07)
 
@@ -24,7 +33,7 @@ All notable changes to `silicon-to-sky` and its workspace packages are documente
 - **Profiled 7D Non-Scale-Invariant $C^2$ Cubic B-Spline Likelihood (`likelihood/grid_bspline_3d.py`):**
   - Optimized from naive prototype (`4.70 GB` RAM, `21.8s` build, `140.3 ms/eval` CPU) → **`449.5 MB` zero-bloat `(be, ba)`-innermost table (`10.5×` smaller)**, **single-JIT shell builder (`18.6×` faster hist/convolve)**, **exact `C^2` smooth `tanh` boundary clamping** (eliminating `C^0` clamp kinks), and **custom FP64 GEMM VJP (`16.55 ms/eval` CPU = `8.5×` faster; `7–11s` full 8,192-orbit AQUAL build on A100)**.
 - **Declarative 12-Spec Multi-Theory Suite (`specs/mond_theories_v1p3.json` & `--suite mond3d`):**
-  - Certified `12/12` CONVERGED (`0` quarantined, `0` divergences, `max R̂ <= 1.0055`) on real Gaia DR4 (`N = 4,518`, `~$0.60` total on Modal A100):
+  - Preliminary author-reported run (`12/12` CONVERGED, `0` divergences, `max R̂ <= 1.0055`) on internal Gaia DR4 (`N = 4,518`, `~$0.60` total on Modal A100; evidence `Δln Z` values predate v0.4.1 `evidence.py` fix and await recomputation with the hosted DR4 bundle):
     - `mond3d_newton_tides`: `Δln Z = +2.14` vs. 3D Newton (`dm = +0.0002`).
     - All 3D MOND/AQUAL/MI/isolated theories decisively disfavored: `aqual_mls` (`g_e=2.2`: `-13.99`; `g_e=1.8`: `-21.22`), `aqual_simple` (`-19.70`), `qumond_mls` (`-21.98`), `qumond_simple` (`-23.47`), `mi_mond` (`-34.34`), `isolated_mond` (`-316.94`).
     - Continuous 3D AQUAL `a_0` fit (`mond3d_aqual_free_a0`): `log10(a_0 / a_0_fid) = -2.074 ± 0.372` (`R̂ = 1.0020`, `ESS = 1,600`, `0` div).

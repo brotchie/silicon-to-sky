@@ -150,7 +150,10 @@ def run_all_external_benchmarks(n_orbits: int = 4096, seed: int = 20261207) -> d
     v_exc_simple_3d = math.sqrt(orbit_rows[-1]["qumond_simple_geff"]) - 1.0
     v_exc_mls_3d = math.sqrt(orbit_rows[-1]["qumond_mls_geff"]) - 1.0
     mls_over_simple_3d = v_exc_mls_3d / v_exc_simple_3d
-    mls_over_simple_pde = (math.sqrt(BZ18_TABLE3["mls"]["eta_qumond"]) - 1.0) / (
+    eta_q_mls_pde = next(r["eta_pde"] for r in table3_rows if r["interp"] == "mls" and r["formulation"] == "qumond")
+    eta_q_sim_pde = next(r["eta_pde"] for r in table3_rows if r["interp"] == "simple" and r["formulation"] == "qumond")
+    mls_over_simple_pde = (math.sqrt(eta_q_mls_pde) - 1.0) / (math.sqrt(eta_q_sim_pde) - 1.0)
+    mls_over_simple_bz18 = (math.sqrt(BZ18_TABLE3["mls"]["eta_qumond"]) - 1.0) / (
         math.sqrt(BZ18_TABLE3["simple"]["eta_qumond"]) - 1.0
     )
 
@@ -172,6 +175,7 @@ def run_all_external_benchmarks(n_orbits: int = 4096, seed: int = 20261207) -> d
         "banik_2024_mls_over_simple": {
             "published_table4": 0.88,
             "pde_sqrt_eta_ratio": round(mls_over_simple_pde, 4),
+            "bz18_table3_analytic_ratio": round(mls_over_simple_bz18, 4),
             "orbit_3d_ratio": round(mls_over_simple_3d, 4),
         },
         "gc_quadrupole_deep_efe": quad_rows,
