@@ -253,11 +253,21 @@ def register_fit_commands(app: typer.Typer, emit_envelope: Callable[[CliEnvelope
         resumed: list[str] = []
         quarantined: list[str] = []
 
+        from ..inference.nuts_runner import _code_hash
+        from ..inference.pack import compute_catalog_sha256, slice_and_recompute_for_spec
+
+        cur_code_hash = _code_hash()
         for spec in specs:
             ckpt = out_dir / f"{spec.name}_{spec.spec_hash()}.json"
             if resume and ckpt.exists():
                 prev = FitResult.model_validate_json(ckpt.read_text(encoding="utf-8"))
-                if prev.gate.converged and not prev.gate.quarantined:
+                cur_cat_sha = compute_catalog_sha256(slice_and_recompute_for_spec(df, spec))
+                if (
+                    prev.gate.converged
+                    and not prev.gate.quarantined
+                    and prev.code_hash == cur_code_hash
+                    and prev.catalog_sha256 == cur_cat_sha
+                ):
                     resumed.append(spec.name)
                     continue
             if spec.e_max not in tab6_cache:

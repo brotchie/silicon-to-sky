@@ -30,8 +30,8 @@
     },
     {
       "id": "SCOPE-003",
-      "title": "6D/7D B-spline error-grid clamping & heuristic control theories",
-      "notes": "The 6D/7D B-spline measurement-error axis SIG_GRID spans [0.020, 0.120] in dimensionless sigma_v_tilde (clamping pairs outside that range); inner 3D shells clamp at a_N / a_0 = 31.6 with a 0.65 * GM/s^2 local shell mapping. The control theories newton_tides (static Galactic tidal tensor omitting rotating-frame Coriolis forces) and mi_mond (isotropic algebraic EFE proxy) are explicitly heuristic controls rather than full rotating-frame or nonlocal time-history solvers."
+      "title": "6D/7D B-spline error-grid resolution & heuristic control theories",
+      "notes": "In v1.4.2, the 6D/7D B-spline measurement-error axis SIG_GRID was widened from [0.020, 0.120] to [0.004, 0.160] (matching effective B-spline pixel-smoothing width DV/sqrt(3) in Z_pure) and 3D acceleration shells were extended from [-1.5, +1.5] (7 knots) to [-1.5, +2.5] (9 knots, a_N/a_0 up to 316.2). The control theories newton_tides (static Galactic tidal tensor omitting rotating-frame Coriolis forces) and mi_mond (isotropic algebraic EFE proxy) remain heuristic controls rather than full rotating-frame or nonlocal time-history solvers; mond3d_free_a0 shifts a_N/a_0 at fixed g_ext/a_0 = 1.8 (use eval_physical_a0_profile for fixed physical Galactic g_ext)."
     }
   ]
 }

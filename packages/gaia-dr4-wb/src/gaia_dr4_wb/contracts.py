@@ -151,6 +151,10 @@ class FitResult(BaseModel):
     spec_name: str
     spec_hash: str
     code_hash: str
+    git_sha: str | None = None
+    catalog_sha256: str | None = None
+    table_hash: str | None = None
+    sens_used_fallback: bool | None = None
     n_pairs: int
     sampler: str
     hardware: str
@@ -163,8 +167,11 @@ class FitResult(BaseModel):
     delta_lnz_qumond_minus_newton: float | None = None
     gate: ConvergenceGate
     parameters: dict[str, ParameterSummary] = Field(default_factory=dict)
+    param_names: list[str] | None = None
+    param_corr: list[list[float]] | None = None
     verdict: Literal[
         "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED",
+        "MOND_TEMPLATE_FAVORED",
         "INCONCLUSIVE",
         "QUARANTINED",
     ] = "INCONCLUSIVE"
@@ -361,6 +368,31 @@ CATALOG_COLUMNS: list[CatalogColumn] = [
 ]
 
 
+# Optional diagnostic & Fisher-sensitivity columns preserved alongside the 63-column core contract
+OPTIONAL_DIAGNOSTIC_COLUMNS: tuple[str, ...] = (
+    "in_primary_q98",
+    "in_strict_q95",
+    "ea_sens_a_3p0yr_mas_1",
+    "ea_sens_a_3p0yr_mas_2",
+    "ea_acc_err_masyr2_1",
+    "ea_acc_err_masyr2_2",
+    "rv_sens_k_100d_1",
+    "rv_sens_k_100d_2",
+    "rv_slope_err_1",
+    "rv_slope_err_2",
+    "ea_pa_align_ratio_1",
+    "ea_pa_align_ratio_2",
+    "ea_mp_frac_1",
+    "ea_mp_frac_2",
+    "ea_bl_frac_1",
+    "ea_bl_frac_2",
+    "rv_n_bit62_rej_1",
+    "rv_n_bit62_rej_2",
+    "rv_sb2_frac_1",
+    "rv_sb2_frac_2",
+)
+
+
 class CatalogSchema(BaseModel):
     version: str = "1.1.0"
     n_columns: int = len(CATALOG_COLUMNS)
@@ -397,6 +429,7 @@ __all__ = [
     "EXIT_OK",
     "EXIT_USAGE",
     "FitResult",
+    "OPTIONAL_DIAGNOSTIC_COLUMNS",
     "ParameterSummary",
     "RunSpec",
     "emit_cli_envelope",

@@ -16,7 +16,31 @@ All kernels, raw 9-CCD FoV transit combination, and calibration diagnostics are 
 
 ---
 
-## 2. Usage on Raw ESA Gaia DR4 Parquet Files
+## 2. Out-of-Sample Sky-Fold Calibration & Blinded Known-Binary (`in_nss_any`) Recall
+
+To verify that the empirical `Q95`/`Q98` thresholds generalize across disjoint sky regions without leakage and genuinely detect true unresolved binaries, [`gaia_dr4_wb.inference.validation`](../packages/gaia-dr4-wb/src/gaia_dr4_wb/inference/validation.py) runs two audits on the `20,001`-star DR4 control catalog:
+
+1. **$K = 6$ Disjoint Sky-Fold Cross-Fitting (`crossfit_null_calibration_by_sky_patch`):**
+   - **Epoch Astrometry (`ea_t4_excess`, `n = 7,873` held-out clean singles):** Every `G` bin lands directly on target inside its 95% Wilson CI:
+     - `G < 11.5` (`n = 2,261`): `Q95 = 5.22%` (`[4.38, 6.21]`), `Q98 = 2.12%` (`[1.60, 2.80]`)
+     - `11.5 ≤ G < 13.0` (`n = 1,867`): `Q95 = 4.98%` (`[4.08, 6.06]`), `Q98 = 2.04%` (`[1.49, 2.78]`)
+     - `13.0 ≤ G < 14.0` (`n = 1,524`): `Q95 = 4.92%` (`[3.94, 6.13]`), `Q98 = 1.97%` (`[1.38, 2.80]`)
+     - `G ≥ 14.0` (`n = 2,221`): `Q95 = 4.95%` (`[4.13, 5.94]`), `Q98 = 2.07%` (`[1.56, 2.75]`)
+   - **Strict `bit-0` Epoch RVS (`rv_t4_excess_b0`, `n = 6,759` held-out clean singles):** Every `G_RVS` bin similarly lands on target:
+     - `G_RVS < 10.0` (`n = 1,367`): `Q95 = 5.34%`, `Q98 = 2.12%`
+     - `10.0–11.5` (`n = 2,111`): `Q95 = 5.12%`, `Q98 = 2.04%`
+     - `11.5–12.5` (`n = 1,776`): `Q95 = 5.01%`, `Q98 = 2.20%`
+     - `12.5–13.5` (`n = 1,409`): `Q95 = 5.18%`, `Q98 = 1.99%`
+     - `G_RVS ≥ 13.5` (`n = 96`): `Q95 = 5.21%`, `Q98 = 3.12%` (`[1.07, 8.79]`)
+2. **Blinded Known-Binary Recall (`audit_blinded_known_binary_recall`):**
+   - Masking official ESA Gaia DR4 `Non-single_stars` (`in_nss_any`) labels completely and applying only our calibrated `Q98` raw-epoch excess/acceleration/slope vetoes recovers:
+     - **Raw-CCD EA channel:** **`92.01%`** recall (`1,232 / 1,339`, 95% CI `[90.43%, 93.34%]`) at clean-single FPR = **`3.80%`** (`299 / 7,873`).
+     - **Raw-RVS channel:** **`54.65%`** recall (`1,281 / 2,344`, 95% CI `[52.63%, 56.66%]`) at clean-single FPR = **`2.71%`** (`195 / 7,196`).
+     - **Combined EA + RVS (both eligible):** **`93.94%`** recall (`1,225 / 1,304`, 95% CI `[92.51%, 95.11%]`) at clean-single FPR = **`6.46%`** (`465 / 7,196`).
+
+---
+
+## 3. Usage on Raw ESA Gaia DR4 Parquet Files
 
 ```python
 from gaia_dr4_io import open_store

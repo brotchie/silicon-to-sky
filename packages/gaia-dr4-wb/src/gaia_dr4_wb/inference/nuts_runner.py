@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
+import math
 import platform
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -105,9 +106,61 @@ def _summarize_chains(chains: np.ndarray, param_names: tuple[str, ...] = PARAM_N
     return out
 
 
+def _corr_from_samples(flat: np.ndarray, weights: np.ndarray | None = None) -> list[list[float]]:
+    """Compute rounded `D x D` posterior correlation matrix from unweighted or weighted draws."""
+    x = np.asarray(flat, dtype=np.float64)
+    dim = x.shape[1]
+    if dim <= 1:
+        return [[1.0]]
+    if weights is None:
+        cov = np.cov(x, rowvar=False)
+    else:
+        w = np.asarray(weights, dtype=np.float64)
+        w = w / max(float(np.sum(w)), 1e-300)
+        mu = np.sum(x * w[:, None], axis=0)
+        diff = x - mu[None, :]
+        cov = (diff.T * w[None, :]) @ diff
+    sd = np.sqrt(np.maximum(np.diag(cov), 1e-18))
+    corr = np.clip(cov / np.outer(sd, sd), -1.0, 1.0)
+    return [[round(float(corr[i, j]), 4) for j in range(dim)] for i in range(dim)]
+
+
 def _code_hash() -> str:
-    src = inspect.getsource(build_log_posterior).encode("utf-8")
-    return hashlib.sha256(src).hexdigest()[:12]
+    """Hash all likelihood, triple, calibration, and megakernel source files that affect inference."""
+    pkg_dir = Path(__file__).resolve().parents[1]
+    rel_paths = (
+        "likelihood/models.py",
+        "likelihood/triples.py",
+        "likelihood/grid_bspline.py",
+        "likelihood/grid_bspline_3d.py",
+        "catalog/null_calibration.py",
+        "inference/evidence.py",
+        "inference/megakernel/wb_model.cuh",
+        "inference/megakernel/wb_mond3d_model.cuh",
+    )
+    h = hashlib.sha256()
+    for rel in rel_paths:
+        p = pkg_dir / rel
+        if p.exists():
+            h.update(rel.encode("utf-8"))
+            h.update(p.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def _git_sha() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=True,
+        )
+        sha = out.stdout.strip()
+        return sha or None
+    except Exception:
+        return None
 
 
 def _meganuts_cache_dir() -> Path:
@@ -307,6 +360,7 @@ def run_fit_from_spec(
     lnz_marginal: float | None = None
     lnz_se: float | None = None
     lnz_psis_khat: float | None = None
+    param_corr: list[list[float]] | None = None
 
     if spec.sampler in ("cpp-cpu-nuts", "cuda-megakernel"):
         target = "cpu" if spec.sampler == "cpp-cpu-nuts" else "cuda"
@@ -324,6 +378,7 @@ def run_fit_from_spec(
             lnz_psis_khat = float(ev_meta["psis_khat"])
         h = compute_split_rhat_ess(o["chains"])
         params = _summarize_chains(o["chains"], param_names=pnames)
+        param_corr = _corr_from_samples(o["chains"].reshape(-1, len(pnames)))
         if compute_evidence and spec.model_family == "model_a_alpha_grav":
             ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
             delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
@@ -361,6 +416,10 @@ def run_fit_from_spec(
                     q16=round(m - s, 5),
                     q84=round(m + s, 5),
                 )
+            cov_u = L_chol @ L_chol.T
+            sd_u = np.sqrt(np.maximum(np.diag(cov_u), 1e-18))
+            c_u = np.clip(cov_u / np.outer(sd_u, sd_u), -1.0, 1.0)
+            param_corr = [[round(float(c_u[i, j]), 4) for j in range(len(pnames))] for i in range(len(pnames))]
             gate = ConvergenceGate(
                 converged=map_info["converged"] and map_info["hessian_pd"],
                 optimizer_converged=map_info["converged"],
@@ -378,12 +437,13 @@ def run_fit_from_spec(
                 model_family=spec.model_family,
             )
             params = _summarize_weighted(o["samples_flat"], o["weights"], param_names=pnames)
+            param_corr = _corr_from_samples(o["samples_flat"], weights=o["weights"])
             gate = ConvergenceGate(
                 converged=o["psis_khat"] < 0.50 and o["ess_is"] >= 400.0,
                 psis_khat=o["psis_khat"],
                 min_ess_bulk=o["ess_is"],
                 min_ess_tail=o["ess_is"],
-                max_rhat=1.0,
+                max_rhat=None,
                 n_divergences=0,
             )
         elif spec.sampler in _MCMC_RUNNERS:
@@ -400,6 +460,7 @@ def run_fit_from_spec(
             )
             h = compute_split_rhat_ess(o["chains"])
             params = _summarize_chains(o["chains"], param_names=pnames)
+            param_corr = _corr_from_samples(o["chains"].reshape(-1, len(pnames)))
             gate = ConvergenceGate(
                 converged=True,
                 max_rhat=h["max_rhat"],
@@ -433,40 +494,57 @@ def run_fit_from_spec(
                 lnz_marginal = float(ev_m["lnz_is"])
                 lnz_se = float(ev_m["lnz_se"])
                 lnz_psis_khat = float(ev_m["psis_khat"])
-            if lnz_psis_khat is not None and gate.psis_khat is None:
+            if lnz_psis_khat is not None:
+                worst_khat = (
+                    lnz_psis_khat
+                    if gate.psis_khat is None
+                    else (
+                        float("nan")
+                        if (not math.isfinite(gate.psis_khat) or not math.isfinite(lnz_psis_khat))
+                        else max(gate.psis_khat, lnz_psis_khat)
+                    )
+                )
                 gate = ConvergenceGate(
                     converged=gate.converged,
                     max_rhat=gate.max_rhat,
                     min_ess_bulk=gate.min_ess_bulk,
                     min_ess_tail=gate.min_ess_tail,
                     n_divergences=gate.n_divergences,
-                    psis_khat=lnz_psis_khat,
+                    psis_khat=worst_khat,
                     optimizer_converged=gate.optimizer_converged,
                     hessian_pd=gate.hessian_pd,
                     quarantined=gate.quarantined,
                     failure_reasons=gate.failure_reasons,
                 )
 
+    # Symmetric fail-closed decision rule (allows both Newton-consistent and MOND-favored outcomes)
     if gate.quarantined:
         verdict = "QUARANTINED"
     elif spec.model_family == "model_a_alpha_grav":
         ag = params["alpha_grav"]
-        if abs(ag.median) <= 2.5 * max(ag.std, 1e-6) and (1.0 - ag.median) >= 3.0 * max(ag.std, 1e-6):
+        sd = max(ag.std, 1e-6)
+        if abs(ag.median) <= 2.5 * sd and (1.0 - ag.median) >= 3.0 * sd:
             verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        elif abs(ag.median - 1.0) <= 2.5 * sd and ag.median >= 3.0 * sd:
+            verdict = "MOND_TEMPLATE_FAVORED"
         else:
             verdict = "INCONCLUSIVE"
     elif spec.model_family == "model_b_binned_gamma":
         g_wide = params["gamma_g_gt10kau"]
-        if abs(g_wide.median - 1.0) <= 2.5 * max(g_wide.std, 1e-6) and (1.16 - g_wide.median) >= 3.0 * max(
-            g_wide.std, 1e-6
-        ):
+        sd = max(g_wide.std, 1e-6)
+        if abs(g_wide.median - 1.0) <= 2.5 * sd and (1.16 - g_wide.median) >= 3.0 * sd:
             verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        elif abs(g_wide.median - 1.16) <= 2.5 * sd and (g_wide.median - 1.0) >= 3.0 * sd:
+            verdict = "MOND_TEMPLATE_FAVORED"
         else:
             verdict = "INCONCLUSIVE"
     elif spec.model_family == "mond3d_free_a0":
         la0 = params["log10_a0_over_fid"]
-        if (0.0 - la0.median) >= 3.0 * max(la0.std, 1e-6):
+        sd = max(la0.std, 1e-6)
+        if (0.0 - la0.median) >= 3.0 * sd:
             verdict = "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED"
+        elif abs(la0.median) <= 2.5 * sd and (la0.median + 1.5) >= 3.0 * sd:
+            verdict = "MOND_TEMPLATE_FAVORED"
         else:
             verdict = "INCONCLUSIVE"
     else:
@@ -476,6 +554,10 @@ def run_fit_from_spec(
         spec_name=spec.name,
         spec_hash=spec.spec_hash(),
         code_hash=_code_hash(),
+        git_sha=_git_sha(),
+        catalog_sha256=packed.get("catalog_sha256"),
+        table_hash=packed.get("table_hash"),
+        sens_used_fallback=packed.get("sens_used_fallback"),
         n_pairs=packed["n_real"],
         sampler=spec.sampler,
         hardware=hw,
@@ -488,5 +570,7 @@ def run_fit_from_spec(
         delta_lnz_qumond_minus_newton=delta_lnz,
         gate=gate,
         parameters=params,
+        param_names=list(pnames),
+        param_corr=param_corr,
         verdict=verdict,
     )

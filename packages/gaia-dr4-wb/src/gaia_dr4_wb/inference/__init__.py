@@ -18,12 +18,29 @@ from .samplers import (
     run_sobol_psis_is,
     run_whitened_numpyro_nuts,
 )
+from .validation import (
+    audit_blinded_known_binary_recall,
+    audit_bspline_disk_normalization,
+    compute_angle_only_eccentricity_profile,
+    compute_posterior_predictive_profile,
+    crossfit_null_calibration_by_sky_patch,
+    eval_physical_a0_profile,
+    generate_contaminated_3d_synthetic_catalog,
+    run_two_sided_contaminated_recovery,
+)
 
 __all__ = [
+    "audit_blinded_known_binary_recall",
+    "audit_bspline_disk_normalization",
+    "compute_angle_only_eccentricity_profile",
     "compute_delta_lnz_qumond_vs_newton",
     "compute_map_and_whitening",
     "compute_marginal_lnz",
+    "compute_posterior_predictive_profile",
     "compute_split_rhat_ess",
+    "crossfit_null_calibration_by_sky_patch",
+    "eval_physical_a0_profile",
+    "generate_contaminated_3d_synthetic_catalog",
     "generate_synthetic_dataset",
     "pack_catalog_for_spec",
     "profile_kernels",
@@ -34,6 +51,7 @@ __all__ = [
     "run_jittered_mhmc",
     "run_mock_recovery",
     "run_sobol_psis_is",
+    "run_two_sided_contaminated_recovery",
     "run_whitened_numpyro_nuts",
     "sample_sobol_product_student_t",
 ]

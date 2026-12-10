@@ -144,6 +144,18 @@
   },
   "description": "Structured output persisted atomically per RunSpec.",
   "properties": {
+    "catalog_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Catalog Sha256"
+    },
     "code_hash": {
       "title": "Code Hash",
       "type": "string"
@@ -167,6 +179,18 @@
     },
     "gate": {
       "$ref": "#/$defs/ConvergenceGate"
+    },
+    "git_sha": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Git Sha"
     },
     "hardware": {
       "title": "Hardware",
@@ -229,6 +253,39 @@
       "title": "Notes",
       "type": "string"
     },
+    "param_corr": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Param Corr"
+    },
+    "param_names": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Param Names"
+    },
     "parameters": {
       "additionalProperties": {
         "$ref": "#/$defs/ParameterSummary"
@@ -240,6 +297,18 @@
       "title": "Sampler",
       "type": "string"
     },
+    "sens_used_fallback": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sens Used Fallback"
+    },
     "spec_hash": {
       "title": "Spec Hash",
       "type": "string"
@@ -248,10 +317,23 @@
       "title": "Spec Name",
       "type": "string"
     },
+    "table_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Table Hash"
+    },
     "verdict": {
       "default": "INCONCLUSIVE",
       "enum": [
         "NEWTONIAN_CONSISTENT_SCALAR_QUMOND_TEMPLATE_DISFAVORED",
+        "MOND_TEMPLATE_FAVORED",
         "INCONCLUSIVE",
         "QUARANTINED"
       ],

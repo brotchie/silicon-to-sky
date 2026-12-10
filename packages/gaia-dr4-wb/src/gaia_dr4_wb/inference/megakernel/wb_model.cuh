@@ -69,8 +69,8 @@ static constexpr double BE0_PURE = -0.60;
 static constexpr double DBE_PURE = 0.20;
 
 static constexpr int N_SIG_PURE = 5;
-static constexpr double LSIG0_PURE = -3.912023005428146;    // log(0.020)
-static constexpr double DLSIG_PURE = 0.44793986730701406;   // log(6.0) / 4.0
+static constexpr double LSIG0_PURE = -5.521460917862246;    // log(0.004)
+static constexpr double DLSIG_PURE = 0.9222198635785399;    // log(40.0) / 4.0
 
 static constexpr int N_UMAX_Z = 64;
 static constexpr double UMAX0_Z = 0.15;

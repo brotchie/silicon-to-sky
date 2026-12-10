@@ -57,36 +57,45 @@ def build_sens_grid_from_df(
                 & (sub_all["s_au"] < TRIPLE_S_EDGES[id_s + 1])
             )
             sub = sub_all.loc[in_c] if in_c.sum() >= 15 else sub_all
+            ea3_has = "ea_sens_a_3p0yr_mas_1" in sub and "ea_sens_a_3p0yr_mas_2" in sub
+            eaa_has = "ea_acc_err_masyr2_1" in sub and "ea_acc_err_masyr2_2" in sub
+            rv100_has = "rv_sens_k_100d_1" in sub and "rv_sens_k_100d_2" in sub
+            rvsl_has = "rv_slope_err_1" in sub and "rv_slope_err_2" in sub
             ea3 = (
                 np.concatenate([sub["ea_sens_a_3p0yr_mas_1"], sub["ea_sens_a_3p0yr_mas_2"]])
-                if "ea_sens_a_3p0yr_mas_1" in sub
-                else np.array([0.015])
+                if ea3_has
+                else np.array([], dtype=np.float64)
             )
             eaa = (
                 np.concatenate([sub["ea_acc_err_masyr2_1"], sub["ea_acc_err_masyr2_2"]])
-                if "ea_acc_err_masyr2_1" in sub
-                else np.array([0.035])
+                if eaa_has
+                else np.array([], dtype=np.float64)
             )
             rv100 = (
                 np.concatenate([sub["rv_sens_k_100d_1"], sub["rv_sens_k_100d_2"]])
-                if "rv_sens_k_100d_1" in sub
-                else np.array([0.45])
+                if rv100_has
+                else np.array([], dtype=np.float64)
             )
             rvsl = (
                 np.concatenate([sub["rv_slope_err_1"], sub["rv_slope_err_2"]])
-                if "rv_slope_err_1" in sub
-                else np.array([0.25])
+                if rvsl_has
+                else np.array([], dtype=np.float64)
             )
+            ea3_ok = bool(len(ea3) > 0 and np.any(np.isfinite(ea3)))
+            eaa_ok = bool(len(eaa) > 0 and np.any(np.isfinite(eaa)))
+            rv100_ok = bool(len(rv100) > 0 and np.any(np.isfinite(rv100)))
+            rvsl_ok = bool(len(rvsl) > 0 and np.any(np.isfinite(rvsl)))
             grid.append(
                 {
                     "m_host": float(np.nanmedian(sub["mass_1"])),
                     "m_tot_wide": float(np.nanmedian(sub["m_tot"])),
                     "d_pc": float(np.nanmedian(sub["d_pc"])),
                     "s_wide_au": float(np.nanmedian(sub["s_au"])),
-                    "ea_sens_3yr_mas": float(np.nanmedian(ea3)) if np.any(np.isfinite(ea3)) else 0.015,
-                    "ea_acc_err_masyr2": float(np.nanmedian(eaa)) if np.any(np.isfinite(eaa)) else 0.035,
-                    "rv_sens_100d_kms": float(np.nanmedian(rv100)) if np.any(np.isfinite(rv100)) else 0.45,
-                    "rv_slope_err_kmsyr": float(np.nanmedian(rvsl)) if np.any(np.isfinite(rvsl)) else 0.25,
+                    "ea_sens_3yr_mas": float(np.nanmedian(ea3)) if ea3_ok else 0.015,
+                    "ea_acc_err_masyr2": float(np.nanmedian(eaa)) if eaa_ok else 0.035,
+                    "rv_sens_100d_kms": float(np.nanmedian(rv100)) if rv100_ok else 0.45,
+                    "rv_slope_err_kmsyr": float(np.nanmedian(rvsl)) if rvsl_ok else 0.25,
+                    "used_fallback": float(not (ea3_ok and eaa_ok and rv100_ok and rvsl_ok)),
                     "ea_snr_thresh": ea_snr_thresh,
                     "rv_snr_thresh": rv_snr_thresh,
                     "cmd_dmg_cut": cmd_dmg_cut,

@@ -10,7 +10,6 @@ Provides:
 from __future__ import annotations
 
 import ctypes
-import math
 import time
 from pathlib import Path
 from typing import Any
@@ -64,10 +63,14 @@ def morton_sort_wb_bundle(bundle: dict[str, Any], pad_pp6_to_12: bool = True) ->
     si = np.asarray(bundle["si_np"][:n_real], dtype=np.float64)
     sa = np.asarray(bundle["sa_np"][:n_real], dtype=np.float64)
 
+    from ...likelihood.grid_bspline import LOG_SIG_KNOTS_PURE
+
     lsig = np.log(np.maximum(si, 1e-4))
+    lsig0 = float(LOG_SIG_KNOTS_PURE[0])
+    dlsig = float(LOG_SIG_KNOTS_PURE[1] - LOG_SIG_KNOTS_PURE[0])
     ae_approx = 1.18 - 0.52 * (np.log10(np.maximum(sa, 10.0)) - 3.0)
     ia = np.clip(np.floor((ae_approx - (-0.7)) / 0.30).astype(np.int64), 0, 12) + 2
-    isg = np.clip(np.floor((lsig - math.log(0.020)) / (math.log(6.0) / 4.0)).astype(np.int64), 0, 4) + 2
+    isg = np.clip(np.floor((lsig - lsig0) / dlsig).astype(np.int64), 0, 4) + 2
     ip = np.clip(np.floor((vp - 0.016) / 0.032).astype(np.int64), 0, 99) + 2
     it = np.clip(np.floor((vt - 0.016) / 0.032).astype(np.int64), 0, 99) + 2
 
@@ -648,12 +651,21 @@ def morton_sort_wb_mond3d_bundle(bundle: dict[str, Any]) -> dict[str, Any]:
     an = np.asarray(bundle["an_np"][:n_real], dtype=np.float64)
     sa = np.asarray(bundle["sa_np"][:n_real], dtype=np.float64)
 
+    from ...likelihood.grid_bspline import LOG_SIG_KNOTS_PURE
+    from ...likelihood.grid_bspline_3d import LOG10_AN_OVER_A0_KNOTS
+
     lan_raw = np.log10(np.maximum(0.65 * an / A0_MOND, 1e-30))
-    ian = np.clip(np.floor((lan_raw - (-1.5)) / 0.5).astype(np.int64), 0, 6)
+    ian = np.clip(
+        np.floor((lan_raw - float(LOG10_AN_OVER_A0_KNOTS[0])) / 0.5).astype(np.int64),
+        0,
+        len(LOG10_AN_OVER_A0_KNOTS) - 1,
+    )
     lsig = np.log(np.maximum(si, 1e-4))
+    lsig0 = float(LOG_SIG_KNOTS_PURE[0])
+    dlsig = float(LOG_SIG_KNOTS_PURE[1] - LOG_SIG_KNOTS_PURE[0])
     ae_approx = 1.18 - 0.52 * (np.log10(np.maximum(sa, 10.0)) - 3.0)
     ia = np.clip(np.floor((ae_approx - (-0.7)) / 0.30).astype(np.int64), 0, 12)
-    isg = np.clip(np.floor((lsig - math.log(0.020)) / (math.log(6.0) / 4.0)).astype(np.int64), 0, 4)
+    isg = np.clip(np.floor((lsig - lsig0) / dlsig).astype(np.int64), 0, 4)
     ip = np.clip(np.floor((vp - 0.02) / 0.04).astype(np.int64), 0, 79) + 2
     it = np.clip(np.floor((vt - 0.02) / 0.04).astype(np.int64), 0, 79) + 2
 

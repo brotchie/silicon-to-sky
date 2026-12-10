@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..contracts import CATALOG_COLUMNS
+from ..contracts import CATALOG_COLUMNS, OPTIONAL_DIAGNOSTIC_COLUMNS
 from ..physics import AU_M, GM_SUN, estimate_ms_mass
 
 REQUIRED_COLUMN_NAMES = [c.name for c in CATALOG_COLUMNS]
@@ -81,17 +81,18 @@ def recompute_catalog_masses(df: pd.DataFrame, mass_model: str = "eem2022", seed
 
 
 def export_catalog(df: pd.DataFrame, out_path: Path | str) -> dict[str, Any]:
-    """Schema-validate and atomically export the 63-column catalog to Parquet or CSV."""
+    """Schema-validate and atomically export the 63-column core catalog (+ preserved Fisher/diagnostic columns)."""
     rep = validate_catalog_dataframe(df)
     if not rep["valid"]:
         raise ValueError(f"Refusing to export invalid catalog: {rep['issues']}")
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    ordered = df[REQUIRED_COLUMN_NAMES]
+    opt_present = [c for c in OPTIONAL_DIAGNOSTIC_COLUMNS if c in df.columns and c not in REQUIRED_COLUMN_NAMES]
+    ordered = df[REQUIRED_COLUMN_NAMES + opt_present]
     tmp = p.with_suffix(".tmp" + p.suffix)
     if p.suffix == ".parquet":
         ordered.to_parquet(tmp, index=False)
     else:
         ordered.to_csv(tmp, index=False)
     tmp.replace(p)
-    return {"path": str(p), **rep}
+    return {"path": str(p), "preserved_optional_columns": opt_present, **rep}

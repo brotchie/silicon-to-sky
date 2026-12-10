@@ -271,6 +271,9 @@ def simulate_wide_binaries(
     v_circ = np.sqrt(GM_SUN * m_tot / np.maximum(s_au * AU_M, 1.0)) / 1000.0
     a_n = GM_SUN * m_tot / np.maximum(s_au * AU_M, 1.0) ** 2
     v_tilde = v_sky / v_circ
+    s_safe = np.maximum(s_au, 1e-12)
+    vpar_tilde = ((X * VX + Y * VY) / s_safe) / v_circ
+    vperp_tilde = ((X * VY - Y * VX) / s_safe) / v_circ
 
     return {
         "s_au": s_au,
@@ -280,5 +283,7 @@ def simulate_wide_binaries(
         "v_circ": v_circ,
         "a_n": a_n,
         "v_tilde": v_tilde,
+        "vpar_tilde": vpar_tilde,
+        "vperp_tilde": vperp_tilde,
         "ecc": ecc,
     }

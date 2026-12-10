@@ -22,7 +22,7 @@ V_CENTERS_PURE = (np.arange(NV_PURE, dtype=np.float64) + 0.5) * DV_PURE
 AE_KNOTS_PURE = np.linspace(-0.7, 2.9, 13, dtype=np.float64)
 BA_KNOTS_PURE = np.linspace(0.7, 2.5, 5, dtype=np.float64)
 BE_KNOTS_PURE = np.linspace(-0.60, 0.60, 7, dtype=np.float64)
-LOG_SIG_KNOTS_PURE = np.linspace(math.log(0.020), math.log(0.120), 5, dtype=np.float64)
+LOG_SIG_KNOTS_PURE = np.linspace(math.log(0.004), math.log(0.160), 5, dtype=np.float64)
 SIG_KNOTS_PURE = np.exp(LOG_SIG_KNOTS_PURE)
 UMAX_KNOTS_Z = np.linspace(0.15, 3.30, 64, dtype=np.float64)
 
@@ -117,7 +117,8 @@ def build_pure_kepler_6d_beta_tables(
                     sc_pix = math.sqrt(max(sig * sig - sig_bs_sq, 0.0)) / DV_PURE
                     h_sm = gaussian_filter(h_raw, sigma=sc_pix, mode="reflect") if sc_pix >= 0.08 else h_raw
                     pdf_6d[ib, iba, ia, isg] = np.maximum(h_sm, 1e-12)
-                    h_eff = gaussian_filter(h_raw, sigma=sig / DV_PURE, mode="reflect")
+                    sig_eff_z = math.sqrt(max(sig * sig, sig_bs_sq))
+                    h_eff = gaussian_filter(h_raw, sigma=sig_eff_z / DV_PURE, mode="reflect")
                     z_5d[ib, iba, ia, isg] = np.clip(np.einsum("kij,ij->k", disk_masks, h_eff) * cell_area, 1e-4, 1.0)
 
     p6_pad = _pad_6d(pdf_6d)
@@ -170,7 +171,7 @@ def build_pure_kepler_6d_gpu_jax(
     r_grid = np.hypot(V_CENTERS_PURE[:, None], V_CENTERS_PURE[None, :])
     disk_masks = jnp.asarray(np.clip((UMAX_KNOTS_Z[:, None, None] - r_grid[None, :, :]) / DV_PURE + 0.5, 0.0, 1.0))
     k_pdf = [jnp.asarray(_gauss_kernel_1d(math.sqrt(max(s * s - sig_bs_sq, 0.0)) / DV_PURE)) for s in SIG_KNOTS_PURE]
-    k_eff = [jnp.asarray(_gauss_kernel_1d(s / DV_PURE)) for s in SIG_KNOTS_PURE]
+    k_eff = [jnp.asarray(_gauss_kernel_1d(math.sqrt(max(s * s, sig_bs_sq)) / DV_PURE)) for s in SIG_KNOTS_PURE]
 
     @jax.jit
     def _build(fidx, le, l1me, lsoa):

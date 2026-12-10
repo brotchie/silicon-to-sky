@@ -10,6 +10,7 @@ import pandas as pd
 from gaia_dr4_epochs import extract_epoch_metrics
 from gaia_dr4_io import DR4Store
 
+from ..contracts import OPTIONAL_DIAGNOSTIC_COLUMNS
 from .background import compute_shifted_dec_background, estimate_empirical_bg_prior
 from .export import REQUIRED_COLUMN_NAMES, export_catalog, validate_catalog_dataframe
 from .null_calibration import (
@@ -240,9 +241,12 @@ def build_primary_catalog_from_stars(
         max_s_au=max_s_au,
         theta_min_arcsec=theta_min_arcsec,
     )
+    pairs["in_primary_q98"] = m_primary.astype(bool)
+    pairs["in_strict_q95"] = m_strict.astype(bool)
     pairs["in_strict_clean"] = m_primary.astype(bool)
 
-    out_df = pairs[REQUIRED_COLUMN_NAMES].reset_index(drop=True)
+    opt_present = [c for c in OPTIONAL_DIAGNOSTIC_COLUMNS if c in pairs.columns and c not in REQUIRED_COLUMN_NAMES]
+    out_df = pairs[REQUIRED_COLUMN_NAMES + opt_present].reset_index(drop=True)
     if return_diagnostics:
         diag: dict[str, Any] = {
             "cut_ladder": ladder_counts,

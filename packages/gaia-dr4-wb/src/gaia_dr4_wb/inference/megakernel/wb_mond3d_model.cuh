@@ -23,7 +23,7 @@
 namespace gaia_dr4_wb {
 
 // Exact 7D MOND grid constants matching `gaia_dr4_wb.likelihood.grid_bspline_3d`
-static constexpr int N_AN_3D = 7;
+static constexpr int N_AN_3D = 9;
 static constexpr double AN0_3D = -1.5;
 static constexpr double DAN_3D = 0.5;
 
@@ -32,8 +32,8 @@ static constexpr double AE0_3D = -0.7;
 static constexpr double DAE_3D = 0.30;
 
 static constexpr int N_SIG_3D = 5;
-static constexpr double LSIG0_3D = -3.912023005428146;    // log(0.020)
-static constexpr double DLSIG_3D = 0.44793986730701406;   // log(6.0) / 4.0
+static constexpr double LSIG0_3D = -5.521460917862246;      // log(0.004)
+static constexpr double DLSIG_3D = 0.9222198635785399;      // log(40.0) / 4.0
 
 static constexpr int NV_3D = 80;
 static constexpr double V_MAX_3D = 3.2;

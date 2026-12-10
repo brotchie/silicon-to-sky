@@ -58,7 +58,7 @@
     },
     {
       "name": "mond3d_aqual_free_a0",
-      "description": "Continuous log10(a_0 / a_0_fid) posterior under full 3D nonlinear AQUAL-MLS (reuses aqual_mls GPU context)",
+      "description": "Fixed-g_ext/a_0 (=1.8) scale-shift diagnostic for log10(a_0/a_0_fid) under 3D AQUAL-MLS (note: physical fixed-g_ext a_0 upper limits require scaling g_ext/a_0 propto 1/a_0 via eval_physical_a0_profile)",
       "model_family": "mond3d_free_a0",
       "likelihood": "mond3d_bspline",
       "gravity_theory": "aqual_mls",
@@ -141,28 +141,62 @@
       "mond3d_orbits": 8192
     },
     {
-      "name": "gc_split_parallel_scalar",
-      "description": "Galactic-Center parallel pairs (|cos psi_GC| > 0.707) via V5.5 CUDA megakernel",
-      "model_family": "model_a_alpha_grav",
-      "likelihood": "bspline6d",
+      "name": "mond3d_aqual_gc_parallel",
+      "description": "Orientation-conditioned 7D 3D AQUAL-MLS on Galactic-Center parallel pairs (|cos psi_GC| > 0.707)",
+      "model_family": "mond3d_fixed_theory",
+      "likelihood": "mond3d_bspline",
       "gravity_theory": "aqual_mls",
+      "gravity_interp": "mls",
+      "g_ext_over_a0": 1.8,
       "gc_orientation": "parallel",
       "sampler": "cuda-megakernel",
       "n_chains": 108,
-      "n_warmup": 25,
-      "n_samples": 200
+      "n_warmup": 30,
+      "n_samples": 200,
+      "mond3d_orbits": 8192
     },
     {
-      "name": "gc_split_perp_scalar",
-      "description": "Galactic-Center perpendicular pairs (|cos psi_GC| <= 0.707) via V5.5 CUDA megakernel",
-      "model_family": "model_a_alpha_grav",
-      "likelihood": "bspline6d",
+      "name": "mond3d_aqual_gc_perp",
+      "description": "Orientation-conditioned 7D 3D AQUAL-MLS on Galactic-Center perpendicular pairs (|cos psi_GC| <= 0.707)",
+      "model_family": "mond3d_fixed_theory",
+      "likelihood": "mond3d_bspline",
       "gravity_theory": "aqual_mls",
+      "gravity_interp": "mls",
+      "g_ext_over_a0": 1.8,
       "gc_orientation": "perpendicular",
       "sampler": "cuda-megakernel",
       "n_chains": 108,
-      "n_warmup": 25,
-      "n_samples": 200
+      "n_warmup": 30,
+      "n_samples": 200,
+      "mond3d_orbits": 8192
+    },
+    {
+      "name": "mond3d_newton_gc_parallel",
+      "description": "Orientation-conditioned 7D 3D Newton null control on Galactic-Center parallel pairs (|cos psi_GC| > 0.707)",
+      "model_family": "mond3d_fixed_theory",
+      "likelihood": "mond3d_bspline",
+      "gravity_theory": "newton",
+      "g_ext_over_a0": 0.0,
+      "gc_orientation": "parallel",
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
+      "mond3d_orbits": 8192
+    },
+    {
+      "name": "mond3d_newton_gc_perp",
+      "description": "Orientation-conditioned 7D 3D Newton null control on Galactic-Center perpendicular pairs (|cos psi_GC| <= 0.707)",
+      "model_family": "mond3d_fixed_theory",
+      "likelihood": "mond3d_bspline",
+      "gravity_theory": "newton",
+      "g_ext_over_a0": 0.0,
+      "gc_orientation": "perpendicular",
+      "sampler": "cuda-megakernel",
+      "n_chains": 108,
+      "n_warmup": 30,
+      "n_samples": 200,
+      "mond3d_orbits": 8192
     }
   ]
 }

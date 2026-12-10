@@ -24,6 +24,7 @@ from .grid_bspline import (
     AE_KNOTS_PURE,
     BA_KNOTS_PURE,
     BE_KNOTS_PURE,
+    LOG_SIG_KNOTS_PURE,
     SIG_KNOTS_PURE,
     UMAX_KNOTS_Z,
     _gauss_kernel_1d,
@@ -33,8 +34,13 @@ from .orbit_sim_jax import simulate_3d_orbit_library
 
 jax.config.update("jax_enable_x64", True)
 
-# 7 uniform knots in log10(a_N / a_0) from -1.5 (deep MOND, a/r_M = 5.62) to +1.5 (Newtonian anchor, a/r_M = 0.178)
-LOG10_AN_OVER_A0_KNOTS = np.linspace(-1.5, 1.5, 7, dtype=np.float64)
+# 9 uniform knots in log10(a_N / a_0) from -1.5 (deep MOND, a/r_M = 5.62) to +2.5 (Newtonian anchor, a/r_M = 0.056)
+LOG10_AN_OVER_A0_KNOTS = np.linspace(-1.5, 2.5, 9, dtype=np.float64)
+N_AN_3D = len(LOG10_AN_OVER_A0_KNOTS)
+AN0_3D = float(LOG10_AN_OVER_A0_KNOTS[0])
+DAN_3D = float(LOG10_AN_OVER_A0_KNOTS[1] - LOG10_AN_OVER_A0_KNOTS[0])
+LSIG0_3D = float(LOG_SIG_KNOTS_PURE[0])
+DLSIG_3D = float(LOG_SIG_KNOTS_PURE[1] - LOG_SIG_KNOTS_PURE[0])
 A_RM_SHELLS_3D = 10.0 ** (-0.5 * LOG10_AN_OVER_A0_KNOTS)
 
 V_MAX_3D = 3.2
@@ -181,7 +187,10 @@ def _make_shell_histogram_convolver_jit():
         jnp.asarray(_gauss_kernel_1d(math.sqrt(max(sig * sig - sig_bs_sq, 0.0)) / DV_3D), dtype=jnp.float64)
         for sig in SIG_KNOTS_PURE
     ]
-    k_ef_list = [jnp.asarray(_gauss_kernel_1d(sig / DV_3D), dtype=jnp.float64) for sig in SIG_KNOTS_PURE]
+    k_ef_list = [
+        jnp.asarray(_gauss_kernel_1d(math.sqrt(max(sig * sig, sig_bs_sq)) / DV_3D), dtype=jnp.float64)
+        for sig in SIG_KNOTS_PURE
+    ]
 
     # Pre-build all (n_be * n_ba = 35) pairs as static arrays so scan fuses cleanly in XLA!
     be_pairs = jnp.repeat(be_j, n_ba)  # (35,)
@@ -344,10 +353,10 @@ def _eval_7d_val_and_partials(
     """
     ib4, wb, dwb = _bspline_clamped_idx_w_dw(be, -0.60, 0.20, 7)
     iba4, wba, dwba = _bspline_clamped_idx_w_dw(ba, 0.70, 0.45, 5)
-    ian4, wan, dwan = _bspline_clamped_idx_w_dw(log10_an_over_a0, -1.5, 0.5, 7)
+    ian4, wan, dwan = _bspline_clamped_idx_w_dw(log10_an_over_a0, AN0_3D, DAN_3D, N_AN_3D)
     ia4, wa, dwa = _bspline_clamped_idx_w_dw(ae, -0.7, 0.30, 13)
     log_sig = jnp.log(jnp.maximum(sig, 1e-4))
-    isg4, ws, dws = _bspline_clamped_idx_w_dw(log_sig, math.log(0.020), math.log(6.0) / 4.0, 5)
+    isg4, ws, dws = _bspline_clamped_idx_w_dw(log_sig, LSIG0_3D, DLSIG_3D, len(LOG_SIG_KNOTS_PURE))
     ip4, wp, dwp = _bspline_v_idx_w_dw(vp, 0.5 * DV_3D, DV_3D, NV_3D)
     it4, wt, dwt = _bspline_v_idx_w_dw(vt, 0.5 * DV_3D, DV_3D, NV_3D)
 
@@ -366,7 +375,9 @@ def _eval_7d_val_and_partials(
         axis=-1,
     )
 
-    p5_3 = jnp.matmul(p7_t.reshape(-1, 35).astype(jnp.float64), m35_f64).reshape(7, 13, 5, NV_3D + 4, NV_3D + 4, 3)
+    p5_3 = jnp.matmul(p7_t.reshape(-1, 35).astype(jnp.float64), m35_f64).reshape(
+        N_AN_3D, 13, 5, NV_3D + 4, NV_3D + 4, 3
+    )
     ks_pairs = jnp.array([(k, a, s) for k in range(4) for a in range(4) for s in range(4)], dtype=jnp.int32)
 
     def _scan_body(carry, kas):
@@ -429,10 +440,10 @@ def _eval_7d_val_only(
     """Lightweight 1-column forward-only 7D B-spline (`12.8 MB` float32 `p5_1` -> 6x smaller for PSIS-IS / ln Z!)."""
     ib4, wb, _ = _bspline_clamped_idx_w_dw(be, -0.60, 0.20, 7)
     iba4, wba, _ = _bspline_clamped_idx_w_dw(ba, 0.70, 0.45, 5)
-    ian4, wan, _ = _bspline_clamped_idx_w_dw(log10_an_over_a0, -1.5, 0.5, 7)
+    ian4, wan, _ = _bspline_clamped_idx_w_dw(log10_an_over_a0, AN0_3D, DAN_3D, N_AN_3D)
     ia4, wa, _ = _bspline_clamped_idx_w_dw(ae, -0.7, 0.30, 13)
     log_sig = jnp.log(jnp.maximum(sig, 1e-4))
-    isg4, ws, _ = _bspline_clamped_idx_w_dw(log_sig, math.log(0.020), math.log(6.0) / 4.0, 5)
+    isg4, ws, _ = _bspline_clamped_idx_w_dw(log_sig, LSIG0_3D, DLSIG_3D, len(LOG_SIG_KNOTS_PURE))
     ip4, wp, _ = _bspline_v_idx_w_dw(vp, 0.5 * DV_3D, DV_3D, NV_3D)
     it4, wt, _ = _bspline_v_idx_w_dw(vt, 0.5 * DV_3D, DV_3D, NV_3D)
 
@@ -440,7 +451,7 @@ def _eval_7d_val_only(
     w_ba5 = jnp.zeros(5, dtype=jnp.float64).at[iba4].add(wba)
     m35_f64 = (w_be7[:, None] * w_ba5[None, :]).reshape(35)
 
-    p5_1 = jnp.matmul(p7_t.reshape(-1, 35).astype(jnp.float64), m35_f64).reshape(7, 13, 5, NV_3D + 4, NV_3D + 4)
+    p5_1 = jnp.matmul(p7_t.reshape(-1, 35).astype(jnp.float64), m35_f64).reshape(N_AN_3D, 13, 5, NV_3D + 4, NV_3D + 4)
     ks_pairs = jnp.array([(k, a, s) for k in range(4) for a in range(4) for s in range(4)], dtype=jnp.int32)
 
     def _scan_body(val_a, kas):
@@ -507,10 +518,10 @@ def _eval_z6d_val_and_partials(
 ):
     ib4, wb, dwb = _bspline_clamped_idx_w_dw(be, -0.60, 0.20, 7)
     iba4, wba, dwba = _bspline_clamped_idx_w_dw(ba, 0.70, 0.45, 5)
-    ian4, wan, dwan = _bspline_clamped_idx_w_dw(log10_an_over_a0, -1.5, 0.5, 7)
+    ian4, wan, dwan = _bspline_clamped_idx_w_dw(log10_an_over_a0, AN0_3D, DAN_3D, N_AN_3D)
     ia4, wa, dwa = _bspline_clamped_idx_w_dw(ae, -0.7, 0.30, 13)
     log_sig = jnp.log(jnp.maximum(sig, 1e-4))
-    isg4, ws, dws = _bspline_clamped_idx_w_dw(log_sig, math.log(0.020), math.log(6.0) / 4.0, 5)
+    isg4, ws, dws = _bspline_clamped_idx_w_dw(log_sig, LSIG0_3D, DLSIG_3D, len(LOG_SIG_KNOTS_PURE))
     iu4, wu, dwu = _bspline_clamped_idx_w_dw(u_max, 0.15, 0.05, 64)
 
     w_be7 = jnp.zeros(7, dtype=jnp.float64).at[ib4].add(wb)
@@ -526,7 +537,7 @@ def _eval_z6d_val_and_partials(
         axis=-1,
     )
     # Compact Z table has only 7*13*5*64 = 29,120 cells -> contract (35 -> 3) ONCE (< 0.1 ms)!
-    z4_3 = jnp.einsum("kasuf,fc->kasuc", z6_t.reshape(7, 13, 5, 64, 35), m_mat)  # (7, 13, 5, 64, 3)
+    z4_3 = jnp.einsum("kasuf,fc->kasuc", z6_t.reshape(N_AN_3D, 13, 5, 64, 35), m_mat)  # (N_AN_3D, 13, 5, 64, 3)
     ks_pairs = jnp.array([(k, a, s) for k in range(4) for a in range(4) for s in range(4)], dtype=jnp.int32)
 
     def _scan_body(carry, kas):

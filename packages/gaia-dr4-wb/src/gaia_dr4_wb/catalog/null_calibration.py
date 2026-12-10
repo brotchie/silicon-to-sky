@@ -28,12 +28,12 @@ def compute_empirical_ms_ridge(bp_rp: np.ndarray, m_g: np.ndarray, n_bins: int =
 
 
 def apply_strict_clean_cuts(df: pd.DataFrame, vt_max: float = 2.5) -> pd.DataFrame:
-    """Apply the v1.1 strict-clean wide-binary quality cuts."""
+    """Apply the v1.1+ strict-clean wide-binary quality cuts (`500 <= s_au <= 30000`, `v_tilde < vt_max`)."""
+    base = (df["v_tilde"] < vt_max) & (df["s_au"] >= 500.0) & (df["s_au"] <= 30_000.0)
     if "in_strict_clean" in df.columns:
-        m = df["in_strict_clean"].astype(bool) & (df["v_tilde"] < vt_max)
+        m = df["in_strict_clean"].astype(bool) & base
         return df.loc[m].reset_index(drop=True)
-    m = (df["v_tilde"] < vt_max) & (df["s_au"] >= 500.0) & (df["s_au"] <= 30_000.0)
-    return df.loc[m].reset_index(drop=True)
+    return df.loc[base].reset_index(drop=True)
 
 
 def slice_catalog_for_spec(df: pd.DataFrame, spec: RunSpec) -> pd.DataFrame:
@@ -135,6 +135,7 @@ def calibrate_null_controls(
                 "t4_exc_q95": _q(t4_rv, 0.95),
                 "t4_exc_q98": _q(t4_rv, 0.98),
                 "t4_exc_b0_med": _med(t4_b0),
+                "t4_exc_b0_q95": _q(t4_b0, 0.95),
                 "t4_exc_b0_q98": _q(t4_b0, 0.98),
                 "slope_snr_q95": _q(sl_rv, 0.95),
                 "slope_snr_q98": _q(sl_rv, 0.98),

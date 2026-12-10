@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from typing import Any
 
@@ -41,6 +42,25 @@ def _pad1d(arr: np.ndarray, n_pad: int, fill: float) -> np.ndarray:
     return out
 
 
+def compute_catalog_sha256(sub: pd.DataFrame) -> str:
+    """Compute a deterministic 16-hex content digest over the sliced pair catalog kinematics & IDs."""
+    h_cat = hashlib.sha256()
+    for col in ("source_id_1", "source_id_2", "s_au", "vpar_tilde", "vperp_tilde", "m_tot"):
+        if col in sub.columns:
+            h_cat.update(np.ascontiguousarray(sub[col].to_numpy()).tobytes())
+    return h_cat.hexdigest()[:16]
+
+
+def slice_and_recompute_for_spec(df: pd.DataFrame, spec: RunSpec) -> pd.DataFrame:
+    """Apply mass-relation recomputation (if non-default) and RunSpec cuts identically across pack & resume."""
+    work = df
+    if spec.mass_model != "eem2022" and {"m_g_1", "m_g_2", "bp_rp_1", "bp_rp_2", "v_par", "v_perp", "v_sky"}.issubset(
+        df.columns
+    ):
+        work = recompute_catalog_masses(df, mass_model=spec.mass_model, seed=spec.seed)
+    return slice_catalog_for_spec(work, spec)
+
+
 def pack_catalog_for_spec(
     df: pd.DataFrame,
     spec: RunSpec,
@@ -52,12 +72,7 @@ def pack_catalog_for_spec(
 ) -> dict[str, Any]:
     """Slice catalog per `RunSpec`, build likelihood tables, and pad arrays to static bucket size."""
     t0 = time.perf_counter()
-    work = df
-    if spec.mass_model != "eem2022" and {"m_g_1", "m_g_2", "bp_rp_1", "bp_rp_2", "v_par", "v_perp", "v_sky"}.issubset(
-        df.columns
-    ):
-        work = recompute_catalog_masses(df, mass_model=spec.mass_model, seed=spec.seed)
-    sub = slice_catalog_for_spec(work, spec)
+    sub = slice_and_recompute_for_spec(df, spec)
     n_real = len(sub)
     if n_real == 0:
         raise ValueError(f"Zero pairs remain after applying RunSpec cuts for {spec.name!r}")
@@ -78,6 +93,8 @@ def pack_catalog_for_spec(
     mask_np[:n_real] = 1.0
 
     sens_grid = build_sens_grid_from_df(sub, np.ones(n_real, dtype=bool))
+    sens_used_fallback = any(bool(cell.get("used_fallback", 0.0) > 0.5) for cell in sens_grid)
+    catalog_sha256 = compute_catalog_sha256(sub)
     is_mond3d = spec.likelihood == "mond3d_bspline"
     tab6 = (
         None
@@ -103,6 +120,8 @@ def pack_catalog_for_spec(
     out: dict[str, Any] = {
         "n_real": n_real,
         "n_pad": n_pad,
+        "catalog_sha256": catalog_sha256,
+        "sens_used_fallback": sens_used_fallback,
         "vp_np": _pad1d(vp, n_pad, 0.5),
         "vt_np": _pad1d(vt, n_pad, 0.5),
         "si_np": _pad1d(si, n_pad, 0.04),
@@ -159,5 +178,11 @@ def pack_catalog_for_spec(
         out["tab_4q"] = build_4node_qr_tables(
             n_orbits=n_orbits, seed=20261204, e_max=spec.e_max, n_r=spec.polar_n_r, k_harm=spec.polar_k_harm
         )
+    h_tab = hashlib.sha256()
+    h_tab.update(
+        f"{spec.likelihood}|{spec.gravity_theory}|{spec.gc_orientation}|{spec.e_max}|{ea_baseline_yr}".encode()
+    )
+    h_tab.update(np.ascontiguousarray(out["surv_frac_np"]).tobytes())
+    out["table_hash"] = h_tab.hexdigest()[:12]
     out["pack_sec"] = round(time.perf_counter() - t0, 3)
     return out

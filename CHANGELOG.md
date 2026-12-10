@@ -2,6 +2,31 @@
 
 All notable changes to `silicon-to-sky` and its workspace packages are documented here.
 
+## [0.4.2] — Tier A Scientific Trust, Numerical Grid Hardening & Validation Harness (2026-12-10)
+
+### Likelihood Grid, Catalog Provenance & Inference Hardening
+- **Widened Measurement-Error & 3D Acceleration Grids (`grid_bspline.py`, `grid_bspline_3d.py`, `wb_model.cuh`, `wb_mond3d_model.cuh`, `wrapper.py`):**
+  - Widened `LOG_SIG_KNOTS_PURE` from `[0.020, 0.120]` → **`[0.004, 0.160]`** (`5` log-spaced knots, bringing `>81%` of Gaia DR4 pairs and `>99%` of wide pairs off the lower clamp) and matched `Z_pure`/`Z_3d` smoothing width to the B-spline grid kernel (`sqrt(max(sig^2, sig_bs_sq))`).
+  - Extended 3D non-Keplerian acceleration shells `LOG10_AN_OVER_A0_KNOTS` from `7` knots `[-1.5, +1.5]` → **`9` knots `[-1.5, +2.5]`** (`a_N/a_0 ∈ [0.032, 316.2]`, reducing tight-end clamping from `19.4%` to `0.5%` while keeping CUDA static SMEM at `41.6 KB < 48 KB`).
+  - Upgraded `specs/mond_theories_v1p3.json` Galactic-Center orientation splits from 6D scalar templates to orientation-conditioned 7D `mond3d_bspline` specs (`mond3d_{aqual,newton}_gc_{parallel,perp}`).
+- **Preserved Per-Pair Fisher Sensitivities, Strict `s_au >= 500 AU`, & Full Provenance (`contracts.py`, `catalog/{build,export,null_calibration}.py`, `likelihood/triples.py`, `inference/{pack,nuts_runner}.py`, `cli/cmd_fit.py`):**
+  - Preserved `OPTIONAL_DIAGNOSTIC_COLUMNS` (`in_primary_q98`, `in_strict_q95`, 8 empirical EA/RVS Fisher sensitivity columns, PA alignment, multipeak/blended/SB2/bit-62 flags) on catalog export after the 63 required columns.
+  - Enforced `500 <= s_au <= 30,000` unconditionally in `apply_strict_clean_cuts` (removing 60 sub-500-AU rows from legacy caches → `N = 4,458`).
+  - Added `git_sha`, `catalog_sha256`, `table_hash`, multi-file `code_hash`, `sens_used_fallback`, `param_names`, `param_corr`, and symmetric `"MOND_TEMPLATE_FAVORED"` verdict to `FitResult`; bound `wb ablate --resume` to both `code_hash` and `catalog_sha256`.
+  - Fixed `mocks.py` + `physics/kinematics.py` (`generate_synthetic_dataset`) to preserve physical projected `(vpar_tilde, vperp_tilde)` and power-law `beta_a = 1.6` instead of randomized sky-plane velocity angles.
+
+### Tier A Empirical & Statistical Validation Harness (`gaia_dr4_wb.inference.validation`)
+- **Evaluated B-Spline Disk-Integral Normalization (`audit_bspline_disk_normalization`):** `max |ΔZ| = 9.6e-5` (6D) and `6.7e-4` (7D MOND) across `σ ∈ [0.005, 0.100]` (`< 5e-3` gate).
+- **$K = 6$ Disjoint Sky-Fold Null Calibration (`crossfit_null_calibration_by_sky_patch`):** On `20,001` real DR4 control stars, all 9 magnitude bins (4 CCD `G` + 5 strict `bit-0` `G_RVS`) hit exact `5.0%` (`Q95`) and `2.0%` (`Q98`) exceedance inside their 95% Wilson CIs.
+- **Blinded Known-Binary Recall (`audit_blinded_known_binary_recall`):** Masking ESA `in_nss_any`, calibrated `Q98` raw-epoch vetoes recover **`92.01%`** (EA, `1,232/1,339`), **`54.65%`** (RVS, `1,281/2,344`), and **`93.94%`** combined (`1,225/1,304`) at `6.46%` clean-single FPR.
+- **Mass-Free Angle-Only `α_e(s)` (`compute_angle_only_eccentricity_profile`):** On real DR4 (`N = 4,458`), `v–r` angles alone give `α_e = 2.053 ± 0.247` (`500–1,500 AU`) relaxing to `1.000 ± 0.202` (`7–30 kAU`), independently confirming the negative `α_e_slope` (`-0.637 ± 0.127`) without using stellar masses or gravity.
+- **Contaminated Two-Sided 3D Recovery (`run_two_sided_contaminated_recovery`, `true_f_triple_raw = 0.06`, `true_f_bg = 0.005`, `N = 1,200`, `sens_used_fallback = false`):**
+  - 3D Newton truth → `α_grav = +0.077 ± 0.180`, `Δln Z(AQUAL − Newton) = +0.46 ± 0.078` (`k̂ = 0.041`).
+  - 3D AQUAL-MLS truth → `α_grav = +1.024 ± 0.252`, `Δln Z(AQUAL − Newton) = +17.65 ± 0.065` (`k̂ = -0.056`, `MOND_TEMPLATE_FAVORED`).
+- **Post-Tier-A Real DR4 Refit (`N = 4,458`, real per-pair Fisher sensitivities, `[0.004, 0.160]` error grid, 9-shell 3D grid, `cpp-cpu-nuts`, `0` div, `R̂ ≤ 1.0070`, `ESS = 2,000`):**
+  - Model A: **`α_grav = -0.005 ± 0.093`**, `f_triple_raw = 0.0431 ± 0.0064`, `corr(α_grav, log10_mass_scale) = -0.550`.
+  - 3D Marginal Evidence (`g_ext = 1.8 a_0`, exact product-Student-$t$ IS): **`Δln Z(3D AQUAL-MLS − 3D Newton) = -9.362 ± 0.060`** (`ln Z_N = 1048.66 ± 0.04`, `ln Z_A = 1039.30 ± 0.04`, `k̂ = -0.18 / -0.20`), down from the pre-fix `-21.22` after unclamping `σ`, extending to 9 shells, joining real Fisher sensitivities, enforcing `s >= 500 AU`, and fixing the IS proposal density.
+
 ## [0.4.1] — Pre-Release Scientific Audit & Correctness Remediation (2026-12-09)
 
 ### Statistical, Numerical & Fail-Closed Fixes

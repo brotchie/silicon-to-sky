@@ -99,7 +99,9 @@ def test_catalog_build_from_mock_store_produces_valid_63_column_catalog(tmp_path
     env = CliEnvelope.model_validate_json(r_build.stdout)
     assert env.ok is True
     assert env.data["n_rows"] == 2
-    assert env.data["n_columns"] == 63
+    assert env.data["n_columns"] >= 63
+    built_cols = set(pq.read_schema(out_cat).names)
+    assert {"in_primary_q98", "in_strict_q95", "ea_sens_a_3p0yr_mas_1", "ea_acc_err_masyr2_1"}.issubset(built_cols)
 
     r_val = runner.invoke(app, ["catalog", "validate", "--path", str(out_cat), "--json"])
     assert r_val.exit_code == 0
