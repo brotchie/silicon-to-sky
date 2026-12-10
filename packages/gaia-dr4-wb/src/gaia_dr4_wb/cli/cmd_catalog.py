@@ -210,8 +210,12 @@ def fetch_bundle_cmd(
         else:
             downloaded[rel] = target.stat().st_size
 
-    report = verify_sha256_manifest(checksums, dest) if (verify and checksums.exists()) else {}
-    all_ok = all(bool(v["ok"]) for v in report.values()) if report else True
+    if verify:
+        report = verify_sha256_manifest(checksums, dest) if checksums.exists() else {}
+        all_ok = bool(report) and all(bool(v["ok"]) for v in report.values())
+    else:
+        report = {}
+        all_ok = True
     emit_cli_envelope(
         CliEnvelope(
             ok=all_ok,

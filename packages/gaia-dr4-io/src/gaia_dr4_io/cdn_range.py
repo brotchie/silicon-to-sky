@@ -217,7 +217,11 @@ class CDNRangeStore:
         )
 
     def query_sources(self, sql_where: str, columns: list[str] | None = None, limit: int | None = None) -> pa.Table:
-        cols = ", ".join(columns) if columns else "source_id, ra, dec, parallax, pmra, pmdec, phot_g_mean_mag"
+        default_cols = (
+            "source_id, ra, dec, parallax, parallax_error, pmra, pmra_error, pmdec, pmdec_error, "
+            "pmra_pmdec_corr, phot_g_mean_mag, bp_rp, ruwe, radial_velocity, radial_velocity_error"
+        )
+        cols = ", ".join(columns) if columns else default_cols
         top = f"TOP {int(limit)} " if limit is not None else ""
         adql = f"SELECT {top}{cols} FROM gaiadr4.gaia_source WHERE {sql_where}"
         rows = tap_query(adql)

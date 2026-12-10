@@ -470,3 +470,57 @@ def test_hwang22_wide_binary_eccentricity_cpu_mirror_and_oracles(tmp_path: Path)
     assert res["gate1_twin"]["pass"] and res["fd_twin"]["pass"]
     assert res["synthetic_binned"]["n_divergences"] == 0
     assert res["synthetic_twin"]["n_divergences"] == 0
+
+
+@pytest.mark.contract
+def test_5gate_verifier_fails_closed_on_frozen_chains_scale_mismatch_and_missing_gate1():
+    """Verify frozen chains, differing chain scales (folded R-hat), missing Gate 1, and ref divergences all FAIL."""
+    rng = np.random.default_rng(2026)
+
+    # 1. Frozen / constant chains must return infinite R-hat and zero ESS (never R-hat=1.0!)
+    frozen = np.ones((4, 512, 3), dtype=np.float64) * 3.14
+    st_frozen = meganuts.split_rhat_ess_bulk_tail(frozen)
+    assert not np.isfinite(st_frozen["max_rhat"]), st_frozen
+    assert st_frozen["min_ess_bulk"] == 0.0, st_frozen
+    assert st_frozen["min_ess_tail"] == 0.0, st_frozen
+
+    # 2. Folded rank-R-hat must catch chains with identical mean=0 but different variances (sd=1 vs sd=3)
+    same_mean_diff_var = np.stack(
+        [
+            rng.normal(0.0, 1.0, size=(512, 2)),
+            rng.normal(0.0, 1.0, size=(512, 2)),
+            rng.normal(0.0, 3.0, size=(512, 2)),
+            rng.normal(0.0, 3.0, size=(512, 2)),
+        ],
+        axis=0,
+    )
+    st_scale = meganuts.split_rhat_ess_bulk_tail(same_mean_diff_var)
+    assert st_scale["max_rhat"] > 1.10, st_scale
+
+    # 3. Missing Gate 1 must FAIL CLOSED by default (`require_gate1=True`)
+    ref_draws = rng.normal(0.0, 1.0, size=(20_000, 3))
+    cand_chains = rng.normal(0.0, 1.0, size=(8, 2500, 3))
+    ev_no_g1 = meganuts.evaluate_5gate_equivalence(ref_draws, cand_chains_3d=cand_chains, n_divergences=0)
+    assert ev_no_g1["gate1_pointwise"]["pass"] is False
+    assert ev_no_g1["all_5_gates_pass"] is False
+
+    # 4. Reference divergences must fail Gate 5 when passed
+    ev_ref_div = meganuts.evaluate_5gate_equivalence(
+        ref_draws,
+        cand_chains_3d=cand_chains,
+        n_divergences=0,
+        ref_n_divergences=5,
+        gate1_result={"pass": True},
+    )
+    assert ev_ref_div["gate5_health"]["pass"] is False
+    assert ev_ref_div["all_5_gates_pass"] is False
+
+    # 5. Frozen candidate chains must fail Gate 5 even with Gate 1 passed
+    ev_frozen = meganuts.evaluate_5gate_equivalence(
+        ref_draws,
+        cand_chains_3d=frozen,
+        n_divergences=0,
+        gate1_result={"pass": True},
+    )
+    assert ev_frozen["gate5_health"]["pass"] is False
+    assert ev_frozen["all_5_gates_pass"] is False

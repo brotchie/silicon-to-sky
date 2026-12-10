@@ -23,6 +23,7 @@ from ..likelihood.models import (
     physical_to_unconstrained_mond3d_fixed_np,
     physical_to_unconstrained_mond3d_free_a0_np,
 )
+from ..physics.constants import DR4_EA_BASELINE_YR
 from ..physics.gravity import get_qumond_lut_np
 from .evidence import compute_delta_lnz_qumond_vs_newton, compute_marginal_lnz, compute_marginal_lnz_megakernel
 from .local_map import compute_map_and_whitening, compute_map_and_whitening_megakernel
@@ -135,7 +136,7 @@ def _run_meganuts_full_fit(
     compute_evidence: bool = False,
     mk_cache: dict[Any, Any] | None = None,
     cache_key: Any = None,
-) -> tuple[dict[str, Any], dict[str, Any], float | None, str]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, float] | None, str]:
     """End-to-end zero-JAX-JIT MAP + parallel FD Hessian + megakernel NUTS (+ optional `eval_batch` lnZ)."""
     if spec.likelihood not in ("bspline6d", "mond3d_bspline"):
         raise ValueError(
@@ -256,7 +257,7 @@ def _run_meganuts_full_fit(
                 run_kw["init_scale"] = 1.0 if free_a0 else 1.5
         out = mk.run_nuts(u_whiten, L_whiten, **run_kw)
 
-        lnz_marginal: float | None = None
+        ev_meta: dict[str, float] | None = None
         if compute_evidence and is_mond3d:
             # Center IS proposal on empirical NUTS covariance for low-khat marginal evidence (~15 ms on GPU!)
             to_u = physical_to_unconstrained_mond3d_free_a0_np if free_a0 else physical_to_unconstrained_mond3d_fixed_np
@@ -268,11 +269,10 @@ def _run_meganuts_full_fit(
             cov_ev = np.cov(u_sub, rowvar=False)
             cov_ev = 0.5 * (cov_ev + cov_ev.T) + 1e-8 * np.eye(dim)
             L_ev = np.linalg.cholesky(cov_ev)
-            ev_m = compute_marginal_lnz_megakernel(
+            ev_meta = compute_marginal_lnz_megakernel(
                 mk, u_ev, L_ev, n_draws=2048, df=4.0, scale_inflate=1.35, seed=spec.seed
             )
-            lnz_marginal = float(ev_m["lnz_is"])
-        return out, map_info, lnz_marginal, hw
+        return out, map_info, ev_meta, hw
     finally:
         if owned_ctx and hasattr(mk, "close"):
             mk.close()
@@ -288,6 +288,7 @@ def run_fit_from_spec(
     compute_evidence: bool = False,
     mk_cache: dict[Any, Any] | None = None,
     mk_cache_key: Any = None,
+    ea_baseline_yr: float = DR4_EA_BASELINE_YR,
 ) -> FitResult:
     """Execute a complete inference run strictly from `RunSpec`, returning a fail-closed `FitResult`."""
     t0 = time.perf_counter()
@@ -299,14 +300,17 @@ def run_fit_from_spec(
         n_triple_draws=n_triple_draws,
         precomputed_tab6=precomputed_tab6,
         precomputed_tab3d=precomputed_tab3d,
+        ea_baseline_yr=ea_baseline_yr,
     )
 
     delta_lnz: float | None = None
     lnz_marginal: float | None = None
+    lnz_se: float | None = None
+    lnz_psis_khat: float | None = None
 
     if spec.sampler in ("cpp-cpu-nuts", "cuda-megakernel"):
         target = "cpu" if spec.sampler == "cpp-cpu-nuts" else "cuda"
-        o, map_info, lnz_marginal, hw = _run_meganuts_full_fit(
+        o, map_info, ev_meta, hw = _run_meganuts_full_fit(
             packed,
             spec,
             target=target,
@@ -314,18 +318,25 @@ def run_fit_from_spec(
             mk_cache=mk_cache,
             cache_key=mk_cache_key,
         )
+        if ev_meta is not None:
+            lnz_marginal = float(ev_meta["lnz_is"])
+            lnz_se = float(ev_meta["lnz_se"])
+            lnz_psis_khat = float(ev_meta["psis_khat"])
         h = compute_split_rhat_ess(o["chains"])
         params = _summarize_chains(o["chains"], param_names=pnames)
+        if compute_evidence and spec.model_family == "model_a_alpha_grav":
+            ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
+            delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
+            lnz_se = float(ev["delta_lnz_se"])
+            lnz_psis_khat = max(float(ev["newton_h0"]["psis_khat"]), float(ev["qumond_h1"]["psis_khat"]))
         gate = ConvergenceGate(
             converged=True,
             max_rhat=h["max_rhat"],
             min_ess_bulk=h["min_ess_bulk"],
             min_ess_tail=h["min_ess_tail"],
             n_divergences=o["n_div"],
+            psis_khat=lnz_psis_khat,
         )
-        if compute_evidence and spec.model_family == "model_a_alpha_grav":
-            ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
-            delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
     else:
         _, lp_u = build_log_posterior(packed, spec)
         map_info = compute_map_and_whitening(lp_u, model_family=spec.model_family)
@@ -405,6 +416,8 @@ def run_fit_from_spec(
             if spec.model_family == "model_a_alpha_grav":
                 ev = compute_delta_lnz_qumond_vs_newton(packed, spec, n_draws=2048)
                 delta_lnz = float(ev["delta_lnz_qumond_minus_newton"])
+                lnz_se = float(ev["delta_lnz_se"])
+                lnz_psis_khat = max(float(ev["newton_h0"]["psis_khat"]), float(ev["qumond_h1"]["psis_khat"]))
             elif spec.model_family in ("mond3d_fixed_theory", "mond3d_free_a0"):
                 u_center, L_ev = u_map, L_chol
                 if spec.sampler in _MCMC_RUNNERS and "u_chains" in o:
@@ -418,6 +431,21 @@ def run_fit_from_spec(
                     lp_u, u_center, L_ev, n_draws=2048, df=4.0, scale_inflate=1.35, seed=spec.seed
                 )
                 lnz_marginal = float(ev_m["lnz_is"])
+                lnz_se = float(ev_m["lnz_se"])
+                lnz_psis_khat = float(ev_m["psis_khat"])
+            if lnz_psis_khat is not None and gate.psis_khat is None:
+                gate = ConvergenceGate(
+                    converged=gate.converged,
+                    max_rhat=gate.max_rhat,
+                    min_ess_bulk=gate.min_ess_bulk,
+                    min_ess_tail=gate.min_ess_tail,
+                    n_divergences=gate.n_divergences,
+                    psis_khat=lnz_psis_khat,
+                    optimizer_converged=gate.optimizer_converged,
+                    hessian_pd=gate.hessian_pd,
+                    quarantined=gate.quarantined,
+                    failure_reasons=gate.failure_reasons,
+                )
 
     if gate.quarantined:
         verdict = "QUARANTINED"
@@ -455,6 +483,8 @@ def run_fit_from_spec(
         cost_usd=0.0,
         log_post_map=round(float(map_info["log_post_map"]), 4),
         lnz_marginal=lnz_marginal,
+        lnz_se=lnz_se,
+        lnz_psis_khat=lnz_psis_khat,
         delta_lnz_qumond_minus_newton=delta_lnz,
         gate=gate,
         parameters=params,

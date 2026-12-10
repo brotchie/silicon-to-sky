@@ -263,7 +263,7 @@ def test_example05_dr3_adapter_and_3d_aqual_synthetic_generator():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    # 1. Synthetic Zenodo 8416435 CSV schema -> gaia-dr4-wb adapter invariants
+    # 1. Synthetic Chae (2024) Zenodo CSV schema -> gaia-dr4-wb adapter invariants
     n_rows = 24
     rng = np.random.default_rng(42)
     s_kau = np.geomspace(0.6, 20.0, n_rows)

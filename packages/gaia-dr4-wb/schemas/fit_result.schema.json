@@ -172,6 +172,42 @@
       "title": "Hardware",
       "type": "string"
     },
+    "lnz_marginal": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lnz Marginal"
+    },
+    "lnz_psis_khat": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lnz Psis Khat"
+    },
+    "lnz_se": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Lnz Se"
+    },
     "log_post_map": {
       "anyOf": [
         {

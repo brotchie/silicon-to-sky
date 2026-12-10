@@ -426,3 +426,60 @@ def test_shifted_dec_background_matched_controls_nss_and_7stage_ladder(tmp_path:
     assert counts["stage7_strict_q95"] == 1  # row 0 only
     assert list(np.flatnonzero(m_prim)) == [0, 7]
     assert list(np.flatnonzero(m_strict)) == [0]
+
+    # 4. Fail-closed NaN test on present quality columns
+    nan_pairs = mock_pairs.iloc[[0, 0, 0, 0]].copy().reset_index(drop=True)
+    nan_pairs.loc[1, "ruwe_1"] = np.nan
+    nan_pairs.loc[2, "ea_t4_excess_1"] = np.nan
+    nan_pairs.loc[3, "cmd_delta_mg_dr4_1"] = np.nan
+    m_nan_p, m_nan_s, _ = apply_calibrated_cut_ladder(nan_pairs)
+    assert list(np.flatnonzero(m_nan_p)) == [0]
+    assert list(np.flatnonzero(m_nan_s)) == [0]
+
+
+@pytest.mark.oracle
+def test_angular_pair_finder_survives_parallax_noise_and_nan_rv():
+    """Verify 2D angular KDTree recovers a 150 pc pair with 2.5 pc LOS parallax scatter and NaN radial_velocity."""
+    import pandas as pd
+    from gaia_dr4_wb.catalog.pair_finder import find_wide_pairs_3d_dust
+    from gaia_dr4_wb.likelihood.triples import (
+        build_pair_triple_tables_sym_alpha_grav,
+        build_sens_grid_from_df,
+        precompute_pair_sym_triple_table_np,
+    )
+
+    # True pair at ~150 pc (plx ~ 6.67 mas), separated by 20" (s ~ 3,000 AU),
+    # with 0.12 mas parallax difference (~2.7 pc LOS offset, >> 0.22 pc 3D ball!) within 2-sigma of 0.05 mas errors.
+    stars = pd.DataFrame(
+        {
+            "source_id": [1001, 1002],
+            "ra": [180.0, 180.0 + 20.0 / 3600.0],
+            "dec": [0.0, 0.0],
+            "parallax": [6.73, 6.61],
+            "parallax_error": [0.05, 0.05],
+            "pmra": [12.0, 12.1],
+            "pmra_error": [0.04, 0.04],
+            "pmdec": [-8.0, -8.05],
+            "pmdec_error": [0.04, 0.04],
+            "pmra_pmdec_corr": [0.0, 0.0],
+            "radial_velocity": [np.nan, np.nan],
+            "radial_velocity_error": [np.nan, np.nan],
+            "phot_g_mean_mag": [11.0, 11.8],
+            "bp_rp": [0.95, 1.15],
+            "ruwe": [1.01, 1.02],
+        }
+    )
+    pairs = find_wide_pairs_3d_dust(stars, max_s_au=30_000.0, min_s_au=500.0, max_d_pc=250.0)
+    assert len(pairs) == 1
+    assert np.isfinite(pairs["v_sky"].iloc[0])
+    assert 2500.0 < pairs["s_au"].iloc[0] < 3500.0
+    assert np.isnan(pairs["drv_corr"].iloc[0])
+
+    # Also check triple normalizer Z_trip(vt_max) scales smoothly for intermediate vt_max values
+    sens = build_sens_grid_from_df(pairs, np.ones(1, dtype=bool))
+    tt = build_pair_triple_tables_sym_alpha_grav(sens, n_draws_per_cell=4096, seed=123, symmetric_qumond=False)
+    _, z15 = precompute_pair_sym_triple_table_np(np.array([0.5]), np.array([0.5]), np.array([0]), tt, vt_max=1.5)
+    _, z25 = precompute_pair_sym_triple_table_np(np.array([0.5]), np.array([0.5]), np.array([0]), tt, vt_max=2.5)
+    _, z32 = precompute_pair_sym_triple_table_np(np.array([0.5]), np.array([0.5]), np.array([0]), tt, vt_max=3.2)
+    _, z40 = precompute_pair_sym_triple_table_np(np.array([0.5]), np.array([0.5]), np.array([0]), tt, vt_max=4.0)
+    assert float(z15.mean()) < float(z25.mean()) < float(z32.mean()) < float(z40.mean())

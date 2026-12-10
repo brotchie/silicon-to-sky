@@ -98,15 +98,28 @@ def check_gate1_pointwise(
 
 
 def _split_chains_rhat_and_ess(chains_2d: np.ndarray, rank_normalize: bool) -> tuple[float, float]:
-    """Shared Vehtari et al. (2021) split-chain R-hat and FFT Geyer initial-positive-sequence ESS."""
-    _, n_draws = chains_2d.shape
+    """Shared Vehtari et al. (2021) split-chain R-hat and FFT Geyer initial-positive-sequence ESS.
+
+    Fail-closed on non-finite draws and frozen/zero-variance chains: a constant chain returns
+    `rhat = inf, ess = 0.0` instead of falsely certifying `rhat = 1.0`.
+    """
+    arr = np.asarray(chains_2d, dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        return float("inf"), 0.0
+    n_chains, n_draws = arr.shape
     half = n_draws // 2
-    if half < 10:
+    if n_chains < 1 or half < 10:
         return float("nan"), 0.0
 
     # Split each chain in half to detect non-stationarity within individual chains
-    split = np.concatenate([chains_2d[:, :half], chains_2d[:, half : 2 * half]], axis=0)
+    split = np.concatenate([arr[:, :half], arr[:, half : 2 * half]], axis=0)
     n_split, n_len = split.shape
+    if n_split < 2:
+        return float("nan"), 0.0
+
+    # Fail closed on frozen / zero-variance chains BEFORE rank normalization
+    if float(np.var(split)) <= 1e-30:
+        return float("inf"), 0.0
 
     if rank_normalize:
         ranks = rankdata(split.ravel()).reshape(n_split, n_len)
@@ -118,10 +131,10 @@ def _split_chains_rhat_and_ess(chains_2d: np.ndarray, rank_normalize: bool) -> t
     within_var = float(np.mean(np.var(series, axis=1, ddof=1)))
     between_var = float(n_len * np.var(chain_means, ddof=1))
     pooled_var = ((n_len - 1.0) / n_len) * within_var + (1.0 / n_len) * between_var
-    if pooled_var < 1e-12:
-        return 1.0, float(n_split * n_len)
+    if not math.isfinite(pooled_var) or pooled_var <= 1e-30 or within_var <= 1e-30:
+        return float("inf"), 0.0
 
-    rhat = math.sqrt(max(pooled_var / max(within_var, 1e-12), 1.0))
+    rhat = math.sqrt(max(pooled_var / within_var, 1.0))
 
     # Zero-padded FFT autocovariance across lags 0 .. n_len-1
     centered = series - chain_means[:, None]
@@ -146,7 +159,7 @@ def _split_chains_rhat_and_ess(chains_2d: np.ndarray, rank_normalize: bool) -> t
 
 
 def split_rhat_ess_bulk_tail(chains_3d: np.ndarray) -> dict[str, Any]:
-    """Compute Vehtari+21 rank-normalized split-Rhat, bulk-ESS, and tail-ESS on `[C, N, D]`."""
+    """Compute Vehtari+21 unfolded + folded rank-normalized split-Rhat, bulk-ESS, and tail-ESS on `[C, N, D]`."""
     arr = np.asarray(chains_3d, dtype=np.float64)
     if arr.ndim != 3:
         raise ValueError(f"Expected 3D array [n_chains, n_samples, dim], got shape {arr.shape}")
@@ -155,7 +168,11 @@ def split_rhat_ess_bulk_tail(chains_3d: np.ndarray) -> dict[str, Any]:
     rhats, ess_bulk, ess_tail = [], [], []
     for j in range(dim):
         ch = arr[:, :, j]
-        rh, eb = _split_chains_rhat_and_ess(ch, rank_normalize=True)
+        rh_bulk, eb = _split_chains_rhat_and_ess(ch, rank_normalize=True)
+        # Folded rank-normalized split-Rhat (Vehtari et al. 2021 §3.1) catches scale differences across chains
+        folded = np.abs(ch - float(np.median(ch)))
+        rh_folded, _ = _split_chains_rhat_and_ess(folded, rank_normalize=True)
+        rh = float(max(rh_bulk, rh_folded))
         q05 = (ch <= float(np.quantile(ch, 0.05))).astype(np.float64)
         q95 = (ch <= float(np.quantile(ch, 0.95))).astype(np.float64)
         _, et_lo = _split_chains_rhat_and_ess(q05, rank_normalize=False)
@@ -164,13 +181,16 @@ def split_rhat_ess_bulk_tail(chains_3d: np.ndarray) -> dict[str, Any]:
         ess_bulk.append(eb)
         ess_tail.append(min(et_lo, et_hi))
 
+    def _round_finite(val: float, ndigits: int) -> float:
+        return round(float(val), ndigits) if math.isfinite(val) else float(val)
+
     return {
-        "max_rhat": round(float(np.max(rhats)), 5),
-        "min_ess_bulk": round(float(np.min(ess_bulk)), 1),
-        "min_ess_tail": round(float(np.min(ess_tail)), 1),
-        "per_dim_rhat": [round(x, 5) for x in rhats],
-        "per_dim_ess_bulk": [round(x, 1) for x in ess_bulk],
-        "per_dim_ess_tail": [round(x, 1) for x in ess_tail],
+        "max_rhat": _round_finite(float(np.max(rhats)), 5),
+        "min_ess_bulk": _round_finite(float(np.min(ess_bulk)), 1),
+        "min_ess_tail": _round_finite(float(np.min(ess_tail)), 1),
+        "per_dim_rhat": [_round_finite(x, 5) for x in rhats],
+        "per_dim_ess_bulk": [_round_finite(x, 1) for x in ess_bulk],
+        "per_dim_ess_tail": [_round_finite(x, 1) for x in ess_tail],
     }
 
 
@@ -314,8 +334,10 @@ def evaluate_5gate_equivalence(
     cand_samples_flat: np.ndarray | None = None,
     cand_weights: np.ndarray | None = None,
     n_divergences: int = 0,
+    ref_n_divergences: int | None = None,
     psis_khat_val: float | None = None,
     gate1_result: dict[str, Any] | None = None,
+    require_gate1: bool = True,
     is_mode: bool = False,
     min_ess_bulk: float = 4000.0,
     min_ess_tail: float = 2000.0,
@@ -370,13 +392,16 @@ def evaluate_5gate_equivalence(
     auc = c2st_quadratic_auc(cand, ref, weights_cand=w_norm)
     g4_pass = (max_w1 < 0.04) and (auc < 0.52)
 
-    # Gate 5: Convergence & sampler health
+    # Gate 5: Convergence & sampler health (strictly fail-closed on non-finite values and divergences)
+    ref_div_ok = True if ref_n_divergences is None else (int(ref_n_divergences) == 0)
     if is_mode:
         ess_is = float(1.0 / np.sum(w_norm * w_norm)) if w_norm is not None else 0.0
         kh = float(psis_khat_val) if psis_khat_val is not None else float("nan")
         g5 = {
-            "pass": bool((kh < 0.5) and (ess_is >= min_ess_bulk)),
-            "psis_khat": round(kh, 4),
+            "pass": bool(
+                math.isfinite(kh) and (kh < 0.5) and math.isfinite(ess_is) and (ess_is >= min_ess_bulk) and ref_div_ok
+            ),
+            "psis_khat": round(kh, 4) if math.isfinite(kh) else kh,
             "ess_is": round(ess_is, 1),
             "min_ess_bulk": round(ess_is, 1),
             "min_ess_tail": round(ess_is, 1),
@@ -389,20 +414,38 @@ def evaluate_5gate_equivalence(
             if cand_chains_3d is not None
             else {"max_rhat": float("nan"), "min_ess_bulk": 0.0, "min_ess_tail": 0.0}
         )
+        rh = float(health["max_rhat"])
+        eb = float(health["min_ess_bulk"])
+        et = float(health["min_ess_tail"])
         g5 = {
             "pass": bool(
-                (health["max_rhat"] <= max_rhat)
-                and (health["min_ess_bulk"] >= min_ess_bulk)
-                and (health["min_ess_tail"] >= min_ess_tail)
-                and (n_divergences == 0)
+                math.isfinite(rh)
+                and (rh <= max_rhat)
+                and math.isfinite(eb)
+                and (eb >= min_ess_bulk)
+                and math.isfinite(et)
+                and (et >= min_ess_tail)
+                and (int(n_divergences) == 0)
+                and ref_div_ok
             ),
             "max_rhat": health["max_rhat"],
             "min_ess_bulk": health["min_ess_bulk"],
             "min_ess_tail": health["min_ess_tail"],
             "n_divergences": int(n_divergences),
         }
+    if ref_n_divergences is not None:
+        g5["ref_n_divergences"] = int(ref_n_divergences)
 
-    g1 = gate1_result if gate1_result is not None else {"pass": True, "note": "exact same likelihood"}
+    if gate1_result is not None:
+        g1 = dict(gate1_result)
+        g1["pass"] = bool(g1.get("pass", False))
+    elif require_gate1:
+        g1 = {
+            "pass": False,
+            "note": "Gate 1 pointwise evaluation not provided (pass `gate1_result` or set `require_gate1=False`).",
+        }
+    else:
+        g1 = {"pass": True, "skipped": True, "note": "Gate 1 explicitly skipped (`require_gate1=False`)."}
     all_pass = bool(g1["pass"] and g2_pass and g3_pass and g4_pass and g5["pass"])
 
     return {

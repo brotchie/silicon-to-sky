@@ -134,6 +134,7 @@ def calibrate_null_controls(
                 "t4_exc_q90": _q(t4_rv, 0.90),
                 "t4_exc_q95": _q(t4_rv, 0.95),
                 "t4_exc_q98": _q(t4_rv, 0.98),
+                "t4_exc_b0_med": _med(t4_b0),
                 "t4_exc_b0_q98": _q(t4_b0, 0.98),
                 "slope_snr_q95": _q(sl_rv, 0.95),
                 "slope_snr_q98": _q(sl_rv, 0.98),
@@ -409,24 +410,28 @@ def apply_calibrated_cut_ladder(
         empty = np.zeros(0, dtype=bool)
         return empty, empty, {}
 
-    def _arr(col: str, default: float) -> np.ndarray:
+    def _arr(col: str, absent_default: float, nan_fill: float | None = None) -> np.ndarray:
+        """Read numeric column: `absent_default` if column is missing, `nan_fill` (fail-closed) for NaNs in present columns."""
         if col not in pairs.columns:
-            return np.full(n, default, dtype=np.float64)
+            return np.full(n, absent_default, dtype=np.float64)
         vals = np.asarray(pairs[col].to_numpy(), dtype=np.float64)
-        return np.where(np.isfinite(vals), vals, default)
+        fill = absent_default if nan_fill is None else nan_fill
+        return np.where(np.isfinite(vals), vals, fill)
 
     def _bool(col: str, default: bool = False) -> np.ndarray:
         if col not in pairs.columns:
             return np.full(n, default, dtype=bool)
         return np.asarray(pairs[col].fillna(default).to_numpy(), dtype=bool)
 
-    s_au = _arr("s_au", 0.0)
-    theta = _arr("theta_arcsec", 999.0)
-    vt = _arr("v_tilde", 999.0)
-    sig_vt = _arr("sigma_v_sky_rms", 0.0) / np.maximum(_arr("v_circ", 1.0), 1e-6)
-    plx_sig = _arr("plx_diff_sigma", 0.0)
-    drv = np.abs(_arr("drv_corr", 0.0))
-    drv_lim = np.maximum(3.0 * np.hypot(_arr("drv_err", 0.5), 0.3), 2.0)
+    s_au = _arr("s_au", 0.0, nan_fill=0.0)
+    theta = _arr("theta_arcsec", 999.0, nan_fill=0.0)
+    vt = _arr("v_tilde", 999.0, nan_fill=float("inf"))
+    sig_vt = _arr("sigma_v_sky_rms", 0.0, nan_fill=float("inf")) / np.maximum(_arr("v_circ", 1.0, nan_fill=1.0), 1e-6)
+    plx_sig = _arr("plx_diff_sigma", 0.0, nan_fill=float("inf"))
+    drv_raw = _arr("drv_corr", float("nan"), nan_fill=float("nan"))
+    drv_err_raw = _arr("drv_err", 0.5, nan_fill=0.5)
+    drv_lim = np.maximum(3.0 * np.hypot(drv_err_raw, 0.3), 2.0)
+    drv_ok = (~np.isfinite(drv_raw)) | (np.abs(drv_raw) < drv_lim)
 
     # Stage 1: Base 6D + anti-blending theta_min
     m1 = (
@@ -435,7 +440,7 @@ def apply_calibrated_cut_ladder(
         & (theta >= theta_min_arcsec)
         & (plx_sig <= 3.0)
         & (sig_vt < 0.10)
-        & (drv < drv_lim)
+        & drv_ok
         & (vt < vt_max)
     )
 
@@ -454,18 +459,18 @@ def apply_calibrated_cut_ladder(
         & (_arr("frac_dl_2", 0.0) == 0.0)
     )
 
-    # Stage 3: + RUWE < 1.25
-    ruwe1, ruwe2 = _arr("ruwe_1", 1.0), _arr("ruwe_2", 1.0)
+    # Stage 3: + RUWE < 1.25 (fail closed on NaN when column exists)
+    ruwe1, ruwe2 = _arr("ruwe_1", 1.0, nan_fill=float("inf")), _arr("ruwe_2", 1.0, nan_fill=float("inf"))
     m3 = m2 & (ruwe1 < 1.25) & (ruwe2 < 1.25)
 
     # Stage 3b: + Raw-epoch eligibility (only enforced when epoch count columns are populated)
-    g1, g2 = _arr("g_1", 12.0), _arr("g_2", 12.0)
+    g1, g2 = _arr("g_1", 12.0, nan_fill=float("inf")), _arr("g_2", 12.0, nan_fill=float("inf"))
     has_ea = "ea_n_tr_1" in pairs.columns and bool(np.any(np.isfinite(pairs["ea_n_tr_1"].to_numpy(dtype=np.float64))))
     has_rv = "rv_n_good_1" in pairs.columns and bool(
         np.any(np.isfinite(pairs["rv_n_good_1"].to_numpy(dtype=np.float64)))
     )
-    ea_n1, ea_n2 = _arr("ea_n_tr_1", 0.0), _arr("ea_n_tr_2", 0.0)
-    rv_n1, rv_n2 = _arr("rv_n_good_1", 0.0), _arr("rv_n_good_2", 0.0)
+    ea_n1, ea_n2 = _arr("ea_n_tr_1", 0.0, nan_fill=0.0), _arr("ea_n_tr_2", 0.0, nan_fill=0.0)
+    rv_n1, rv_n2 = _arr("rv_n_good_1", 0.0, nan_fill=0.0), _arr("rv_n_good_2", 0.0, nan_fill=0.0)
     m3b = m3 & (g1 <= 16.0) & (g2 <= 16.0)
     if has_ea:
         m3b &= (ea_n1 >= 12.0) & (ea_n2 >= 12.0)
@@ -483,11 +488,8 @@ def apply_calibrated_cut_ladder(
         ea_ok_all = np.ones(n, dtype=bool)
         for suf in ("1", "2"):
             g_v = _arr(f"g_{suf}", 12.0)
-            grvs_v = np.where(
-                np.isfinite(_arr(f"grvs_mag_{suf}", float("nan"))),
-                _arr(f"grvs_mag_{suf}", float("nan")),
-                g_v,
-            )
+            grvs_raw = _arr(f"grvs_mag_{suf}", float("nan"), nan_fill=float("nan"))
+            grvs_v = np.where(np.isfinite(grvs_raw), grvs_raw, g_v)
             if cal_info is not None and cal_info.get("rv_cal_by_grvs"):
                 rv_thr = lookup_magnitude_thresholds(
                     grvs_v, cal_info["rv_cal_by_grvs"], "grvs_lo", "grvs_hi", f"t4_exc_{q_tag}"
@@ -512,16 +514,19 @@ def apply_calibrated_cut_ladder(
                 ea_thr = np.full(n, ea_def, dtype=np.float64)
                 ac_thr = np.full(n, ea_ac_floor, dtype=np.float64)
 
+            # Fail closed on NaNs in epoch-excess columns when epoch metrics are populated
+            rv_nan_fill = float("inf") if has_rv else 0.0
+            ea_nan_fill = float("inf") if has_ea else 0.0
             rv_flag = (
-                (_arr(f"rv_t4_excess_{suf}", 0.0) > rv_thr)
-                | (_arr(f"rv_slope_snr_{suf}", 0.0) > sl_thr)
+                (_arr(f"rv_t4_excess_{suf}", 0.0, nan_fill=rv_nan_fill) > rv_thr)
+                | (_arr(f"rv_slope_snr_{suf}", 0.0, nan_fill=rv_nan_fill) > sl_thr)
                 | (_arr(f"rv_sb2_frac_{suf}", 0.0) > 0.05)
                 | (_arr(f"rv_n_bit62_rej_{suf}", 0.0) >= 2.0)
                 | (_arr(f"rv_gof_{suf}", 0.0) >= (3.5 if lvl == "mod" else 2.5))
             )
             ea_flag = (
-                (_arr(f"ea_t4_excess_{suf}", 0.0) > ea_thr)
-                | (_arr(f"ea_acc_snr_t4_{suf}", 0.0) > ac_thr)
+                (_arr(f"ea_t4_excess_{suf}", 0.0, nan_fill=ea_nan_fill) > ea_thr)
+                | (_arr(f"ea_acc_snr_t4_{suf}", 0.0, nan_fill=ea_nan_fill) > ac_thr)
                 | (_arr(f"ea_mp_frac_{suf}", 0.0) > 0.05)
                 | (_arr(f"ea_bl_frac_{suf}", 0.0) > 0.05)
             )
@@ -535,9 +540,9 @@ def apply_calibrated_cut_ladder(
     m4 = m3b & rv_mod_ok
     m5 = m4 & ea_mod_ok
 
-    # Stage 6: + CMD photometric main-sequence cut (Delta M_G > -0.35)
-    dmg1 = _arr("cmd_delta_mg_dr4_1", 0.0)
-    dmg2 = _arr("cmd_delta_mg_dr4_2", 0.0)
+    # Stage 6: + CMD photometric main-sequence cut (Delta M_G > -0.35; fail closed on NaN when column exists)
+    dmg1 = _arr("cmd_delta_mg_dr4_1", 0.0, nan_fill=float("-inf"))
+    dmg2 = _arr("cmd_delta_mg_dr4_2", 0.0, nan_fill=float("-inf"))
     m6_primary = m5 & (dmg1 > -0.35) & (dmg2 > -0.35)
 
     # Stage 7: Strict Q95 + RUWE < 1.15

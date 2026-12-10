@@ -58,18 +58,50 @@
       "default": 1.8,
       "description": "Galactic external field g_ext / a_0",
       "maximum": 4.0,
-      "minimum": 0.5,
+      "minimum": 0.0,
       "title": "G Ext Over A0",
       "type": "number"
     },
+    "gc_orientation": {
+      "default": "all",
+      "description": "Galactic-Center sky alignment slice ('all', 'parallel', 'perpendicular')",
+      "enum": [
+        "all",
+        "parallel",
+        "perpendicular"
+      ],
+      "title": "Gc Orientation",
+      "type": "string"
+    },
     "gravity_interp": {
       "default": "mls",
-      "description": "QUMOND interpolation function",
+      "description": "MOND interpolation function",
       "enum": [
         "mls",
-        "simple"
+        "simple",
+        "standard"
       ],
       "title": "Gravity Interp",
+      "type": "string"
+    },
+    "gravity_theory": {
+      "default": "scalar_qumond",
+      "description": "Gravity theory for 3D MOND simulator or PDE-LUT override",
+      "enum": [
+        "scalar_qumond",
+        "newton",
+        "newton_tides",
+        "qumond_mls",
+        "qumond_simple",
+        "qumond_standard",
+        "aqual_mls",
+        "aqual_simple",
+        "aqual_standard",
+        "isolated_mond",
+        "mi_mond",
+        "yukawa_screened"
+      ],
+      "title": "Gravity Theory",
       "type": "string"
     },
     "is_draws": {
@@ -86,7 +118,8 @@
       "enum": [
         "bspline6d",
         "polar_harmonic",
-        "exact3d_qr"
+        "exact3d_qr",
+        "mond3d_bspline"
       ],
       "title": "Likelihood",
       "type": "string"
@@ -115,10 +148,20 @@
       "description": "Model A (alpha_grav) or Model B (binned gamma_g)",
       "enum": [
         "model_a_alpha_grav",
-        "model_b_binned_gamma"
+        "model_b_binned_gamma",
+        "mond3d_fixed_theory",
+        "mond3d_free_a0"
       ],
       "title": "Model Family",
       "type": "string"
+    },
+    "mond3d_orbits": {
+      "default": 8192,
+      "description": "3D simulated orbits per a/r_M shell",
+      "maximum": 65536,
+      "minimum": 256,
+      "title": "Mond3D Orbits",
+      "type": "integer"
     },
     "n_chains": {
       "default": 4,

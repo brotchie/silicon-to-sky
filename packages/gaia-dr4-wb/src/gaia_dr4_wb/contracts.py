@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Literal
 
@@ -116,13 +117,13 @@ class ConvergenceGate(BaseModel):
     @model_validator(mode="after")
     def _enforce_fail_closed(self) -> ConvergenceGate:
         reasons = list(self.failure_reasons)
-        if self.max_rhat is not None and self.max_rhat > 1.015:
+        if self.max_rhat is not None and (not math.isfinite(self.max_rhat) or self.max_rhat > 1.015):
             reasons.append(f"max_rhat={self.max_rhat:.4f} > 1.015")
-        if self.min_ess_bulk is not None and self.min_ess_bulk < 400.0:
+        if self.min_ess_bulk is not None and (not math.isfinite(self.min_ess_bulk) or self.min_ess_bulk < 400.0):
             reasons.append(f"min_ess_bulk={self.min_ess_bulk:.1f} < 400")
         if self.n_divergences > 0:
             reasons.append(f"n_divergences={self.n_divergences} > 0")
-        if self.psis_khat is not None and self.psis_khat >= 0.50:
+        if self.psis_khat is not None and (not math.isfinite(self.psis_khat) or self.psis_khat >= 0.50):
             reasons.append(f"psis_khat={self.psis_khat:.4f} >= 0.50")
         if self.optimizer_converged is False:
             reasons.append("optimizer_converged=False")
@@ -157,6 +158,8 @@ class FitResult(BaseModel):
     cost_usd: float = 0.0
     log_post_map: float | None = None
     lnz_marginal: float | None = None
+    lnz_se: float | None = None
+    lnz_psis_khat: float | None = None
     delta_lnz_qumond_minus_newton: float | None = None
     gate: ConvergenceGate
     parameters: dict[str, ParameterSummary] = Field(default_factory=dict)

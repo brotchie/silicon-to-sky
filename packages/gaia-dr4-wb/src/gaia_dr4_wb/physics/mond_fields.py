@@ -10,12 +10,12 @@ In these units:
     - Galactic external field g_ext = g_ext_over_a0 * e_z  (along +z)
 
 Supported theories (`GRAVITY_THEORY_REGISTRY`):
-    - `newton`: Exact Newtonian gravity control (a = -r_hat / r^2)
-    - `newton_tides`: Newton + Solar-neighborhood Galactic tidal tensor
-    - `qumond_mls` / `qumond_simple` / `qumond_standard`: Exact 3D axisymmetric QUMOND + EFE (Milgrom 2010)
-    - `aqual_mls` / `aqual_simple` / `aqual_standard`: Exact 3D nonlinear AQUAL + EFE (Bekenstein & Milgrom 1984)
+    - `newton`: Newtonian gravity control (a = -r_hat / r^2)
+    - `newton_tides`: Heuristic static Solar-neighborhood Galactic tidal tensor control (omits rotating-frame Coriolis forces)
+    - `qumond_mls` / `qumond_simple` / `qumond_standard`: Axisymmetric one-body QUMOND + EFE PDE (Milgrom 2010; Banik & Zhao 2018 §7.3)
+    - `aqual_mls` / `aqual_simple` / `aqual_standard`: Axisymmetric one-body nonlinear AQUAL + EFE PDE (Bekenstein & Milgrom 1984)
     - `isolated_mond`: Full 3D isolated MOND (g_ext = 0, MLS nu)
-    - `mi_mond`: Modified Inertia MOND (algebraic acceleration scaling with EFE)
+    - `mi_mond`: Heuristic isotropic algebraic Modified Inertia proxy with EFE (no nonlocal time-history integral)
     - `yukawa_screened`: Yukawa / Chameleon screened gravity (free alpha_Y, lambda_Y / r_M)
 """
 
@@ -191,8 +191,7 @@ class GravityTheorySpec:
     # Extra optional theory parameters (Galactic tides or Yukawa screening)
     yukawa_alpha: float = 0.25
     yukawa_lambda_rm: float = 1.0
-    # Solar-neighborhood Oort tidal parameters in s^-2 (converted using a_0 & r_M(1 M_sun))
-    tide_omega0_kms_kpc: float = 27.9
+    # Solar-neighborhood Oort tidal parameters in km/s/kpc (static tidal tensor control; Coriolis omitted)
     tide_oort_a_kms_kpc: float = 15.3
     tide_oort_b_kms_kpc: float = -11.9
     tide_nu_z_kms_kpc: float = 74.0  # vertical epicyclic frequency sqrt(4*pi*G*rho_0)
@@ -241,7 +240,6 @@ def get_gravity_theory(
         g_ext_over_a0=float(g_ext_over_a0) if g_ext_over_a0 is not None else base.g_ext_over_a0,
         yukawa_alpha=base.yukawa_alpha,
         yukawa_lambda_rm=base.yukawa_lambda_rm,
-        tide_omega0_kms_kpc=base.tide_omega0_kms_kpc,
         tide_oort_a_kms_kpc=base.tide_oort_a_kms_kpc,
         tide_oort_b_kms_kpc=base.tide_oort_b_kms_kpc,
         tide_nu_z_kms_kpc=base.tide_nu_z_kms_kpc,

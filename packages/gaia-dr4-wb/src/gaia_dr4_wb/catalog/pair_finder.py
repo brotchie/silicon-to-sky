@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy.spatial import cKDTree
+from scipy.spatial import KDTree
 
 from ..physics import (
     compute_pair_kinematics,
@@ -34,11 +34,53 @@ def find_wide_pairs_3d_dust(
         return pd.DataFrame()
 
     r_hat, _, _ = sky_triad(df["ra"].to_numpy(np.float64), df["dec"].to_numpy(np.float64))
-    d_arr = 1000.0 / df["parallax"].to_numpy(np.float64)
-    xyz = r_hat * d_arr[:, None]
+    plx_arr = df["parallax"].to_numpy(np.float64)
+    plx_err_arr = (
+        df["parallax_error"].to_numpy(np.float64)
+        if "parallax_error" in df.columns
+        else np.full(len(df), 0.05, dtype=np.float64)
+    )
+    d_arr = 1000.0 / plx_arr
     max_sep_pc = max_s_au / 206_264.806247
-    tree = cKDTree(xyz)
-    pairs = np.array(list(tree.query_pairs(r=max_sep_pc * 1.5)), dtype=np.int64)
+
+    # 2D unit-sphere angular KDTree search in geometric distance shells + parallax consistency filter.
+    # Avoids losing distant pairs whose line-of-sight parallax noise exceeds 3D Euclidean `max_sep_pc`.
+    full_tree = KDTree(r_hat)
+    shell_edges = [1.0, 15.0, 40.0, 80.0, 140.0, max(max_d_pc + 1.0, 251.0)]
+    cand_a: list[np.ndarray] = []
+    cand_b: list[np.ndarray] = []
+    for d_lo, d_hi in zip(shell_edges[:-1], shell_edges[1:], strict=True):
+        idx_s = np.flatnonzero((d_arr >= d_lo) & (d_arr < d_hi))
+        if len(idx_s) == 0:
+            continue
+        r_chord = min((max_sep_pc / d_lo) * 1.15, 0.5)
+        sub_tree = KDTree(r_hat[idx_s])
+        nbrs = sub_tree.query_ball_tree(full_tree, r=r_chord)
+        a_list: list[int] = []
+        b_list: list[int] = []
+        for local_k, hits in enumerate(nbrs):
+            gi = int(idx_s[local_k])
+            for gj in hits:
+                if gj == gi:
+                    continue
+                if gi < gj:
+                    a_list.append(gi)
+                    b_list.append(int(gj))
+                else:
+                    a_list.append(int(gj))
+                    b_list.append(gi)
+        if a_list:
+            cand_a.append(np.asarray(a_list, dtype=np.int64))
+            cand_b.append(np.asarray(b_list, dtype=np.int64))
+
+    if not cand_a:
+        return pd.DataFrame()
+
+    raw_pairs = np.unique(np.column_stack([np.concatenate(cand_a), np.concatenate(cand_b)]), axis=0)
+    i1_raw, i2_raw = raw_pairs[:, 0], raw_pairs[:, 1]
+    plx_tol = 3.5 * np.hypot(plx_err_arr[i1_raw], plx_err_arr[i2_raw]) + 0.05
+    plx_ok = np.abs(plx_arr[i1_raw] - plx_arr[i2_raw]) <= plx_tol
+    pairs = raw_pairs[plx_ok]
     if len(pairs) == 0:
         return pd.DataFrame()
 
@@ -74,6 +116,23 @@ def find_wide_pairs_3d_dust(
     m1 = estimate_ms_mass(mg1, bprp1, model=mass_model)
     m2 = estimate_ms_mass(mg2, bprp2, model=mass_model)
 
+    plx_diff_sigma = np.abs(plx1 - plx2) / np.maximum(np.hypot(plx1_e, plx2_e), 1e-6)
+    rv_col = (
+        df["radial_velocity"].to_numpy(np.float64)
+        if "radial_velocity" in df.columns
+        else np.full(len(df), np.nan, dtype=np.float64)
+    )
+    rv_err_col = (
+        df["radial_velocity_error"].to_numpy(np.float64)
+        if "radial_velocity_error" in df.columns
+        else np.full(len(df), np.nan, dtype=np.float64)
+    )
+    pm_corr_col = (
+        np.nan_to_num(df["pmra_pmdec_corr"].to_numpy(np.float64), nan=0.0)
+        if "pmra_pmdec_corr" in df.columns
+        else np.zeros(len(df), dtype=np.float64)
+    )
+
     kin = compute_pair_kinematics(
         ra1,
         dec1,
@@ -83,9 +142,9 @@ def find_wide_pairs_3d_dust(
         df["pmra_error"].to_numpy(np.float64)[p1],
         df["pmdec"].to_numpy(np.float64)[p1],
         df["pmdec_error"].to_numpy(np.float64)[p1],
-        df.get("pmra_pmdec_corr", pd.Series(np.zeros(len(df)))).to_numpy(np.float64)[p1],
-        df.get("radial_velocity", pd.Series(np.zeros(len(df)))).to_numpy(np.float64)[p1],
-        df.get("radial_velocity_error", pd.Series(np.ones(len(df)))).to_numpy(np.float64)[p1],
+        pm_corr_col[p1],
+        rv_col[p1],
+        rv_err_col[p1],
         ra2,
         dec2,
         plx2,
@@ -94,13 +153,18 @@ def find_wide_pairs_3d_dust(
         df["pmra_error"].to_numpy(np.float64)[p2],
         df["pmdec"].to_numpy(np.float64)[p2],
         df["pmdec_error"].to_numpy(np.float64)[p2],
-        df.get("pmra_pmdec_corr", pd.Series(np.zeros(len(df)))).to_numpy(np.float64)[p2],
-        df.get("radial_velocity", pd.Series(np.zeros(len(df)))).to_numpy(np.float64)[p2],
-        df.get("radial_velocity_error", pd.Series(np.ones(len(df)))).to_numpy(np.float64)[p2],
+        pm_corr_col[p2],
+        rv_col[p2],
+        rv_err_col[p2],
         m1,
         m2,
     )
-    ok = (kin["s_au"] >= min_s_au) & (kin["s_au"] <= max_s_au) & (kin["v_sky"] <= max_dv_sky_kms)
+    ok = (
+        np.isfinite(kin["v_sky"])
+        & (kin["s_au"] >= min_s_au)
+        & (kin["s_au"] <= max_s_au)
+        & (kin["v_sky"] <= max_dv_sky_kms)
+    )
     if not np.any(ok):
         return pd.DataFrame()
 
@@ -147,5 +211,6 @@ def find_wide_pairs_3d_dust(
             "a_n": kin["a_n"][ok],
             "drv_corr": kin["drv_corr"][ok],
             "drv_err": kin["drv_err"][ok],
+            "plx_diff_sigma": plx_diff_sigma[ok],
         }
     )

@@ -17,7 +17,7 @@ Activate this skill whenever you need to analyze raw Gaia DR4 per-transit astrom
 
 - **Reference Epoch:** `t_days` in AGIS/RVS kernels is measured relative to **J2017.5 TCB** (`GAIA_DR4_REF_EPOCH_JD = 2457936.875`, `REF_EPOCH_DAY = 2739.375` days after J2010.0 TCB; `DAYS_PER_YEAR = 365.25`).
 - **RVS `invalid_reason` Hygiene (`fit_rv_epochs`):**
-  - Keep `invalid_reason == 0` AND `invalid_reason == 512` (`RV_BIT_SOLAR_LIKE_OK`: valid solar-like template transits).
+  - Keep strictly `invalid_reason == 0` by default (rejecting `bit 9 = 512` `RV_BIT_OUTLIER_PROB`, ESA's outlier-probability invalidation flag, unless `allow_bit9_outlier=True` is explicitly requested for diagnostics).
   - Always reject `invalid_reason & (1 << 62) != 0` (`RV_BIT_UNRELIABLE`), `err <= 0`, non-finite rows, and `|rv| >= 350 km/s`.
   - Check `rv_t4_excess_b0` alongside `rv_t4_excess` to verify bit-512 transits do not induce template-mismatch scatter.
 

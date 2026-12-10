@@ -169,12 +169,19 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     chains = cand.get("chains", None)
     flat = cand.get("samples_flat", None)
     n_div = int(cand["n_div"]) if "n_div" in cand else 0
+    ref_n_div = int(ref["n_div"]) if "n_div" in ref else None
+    gate1_res: dict[str, Any] | None = None
+    if args.gate1_json is not None:
+        gate1_res = json.loads(args.gate1_json.read_text(encoding="utf-8"))
 
     report = evaluate_5gate_equivalence(
         ref_flat,
         cand_chains_3d=chains,
         cand_samples_flat=flat,
         n_divergences=n_div,
+        ref_n_divergences=ref_n_div,
+        gate1_result=gate1_res,
+        require_gate1=not args.skip_gate1,
         min_ess_bulk=args.min_ess_bulk,
         min_ess_tail=args.min_ess_tail,
     )
@@ -236,6 +243,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("verify", help="Run fail-closed 5-Gate equivalence check on posterior draws")
     p_ver.add_argument("candidate_npz", type=Path)
     p_ver.add_argument("--ref", required=True, type=Path)
+    p_ver.add_argument("--gate1-json", type=Path, default=None, help="JSON file from `check_gate1_pointwise`")
+    p_ver.add_argument(
+        "--skip-gate1",
+        action="store_true",
+        help="Explicitly skip Gate 1 (only when reference and candidate share the exact same likelihood)",
+    )
     p_ver.add_argument("--min-ess-bulk", type=float, default=4000.0)
     p_ver.add_argument("--min-ess-tail", type=float, default=2000.0)
     p_ver.add_argument("--json", action="store_true", dest="as_json")

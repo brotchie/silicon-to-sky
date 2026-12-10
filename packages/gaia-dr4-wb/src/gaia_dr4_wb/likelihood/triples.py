@@ -112,6 +112,7 @@ def simulate_surviving_triple_kicks_np(
     f_wd_inner: float = 0.12,
     m_wd_mean: float = 0.60,
     m_wd_std: float = 0.08,
+    baseline_yr: float = DR4_EA_BASELINE_YR,
     seed: int = 999,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Draw surviving inner-binary sky kicks & hidden outer-mass boosts (MS + optional dark inner WD)."""
@@ -160,22 +161,22 @@ def simulate_surviving_triple_kicks_np(
     unresolved_psf = (a_in_au / d_pc) < 0.8
     det_cmd = unresolved_psf & (dmg_bin < cmd_dmg_cut)
     k1_kms = v_circ_in * (q / (1.0 + q)) * sin_i / np.sqrt(1.0 - e_in**2)
-    rv_snr_orb = (k1_kms * np.minimum(1.0, DR4_EA_BASELINE_YR / p_yr)) / max(rv_sens_100d_kms, 0.05)
+    rv_snr_orb = (k1_kms * np.minimum(1.0, baseline_yr / p_yr)) / max(rv_sens_100d_kms, 0.05)
     rv_snr_sl = ((2.0 * np.pi / p_yr) * k1_kms * np.abs(np.cos(phi))) / max(rv_slope_err_kmsyr, 0.03)
     det_rv = (rv_snr_orb > rv_snr_thresh) | (rv_snr_sl > rv_snr_thresh)
 
     proj_2d = np.sqrt(np.cos(phi) ** 2 + (np.sin(phi) * cos_i) ** 2)
     f_ast = np.where(unresolved_psf, f_phot, q / (1.0 + q))
     alpha_ast_mas = (a_in_au / d_pc) * f_ast * 1000.0
-    ea_snr_wob = (alpha_ast_mas * np.minimum(1.0, (DR4_EA_BASELINE_YR / p_yr) ** 2)) / max(ea_sens_3yr_mas, 0.005)
-    ea_snr_acc = (
-        ((2.0 * np.pi / p_yr) ** 2) * alpha_ast_mas * proj_2d * np.minimum(1.0, p_yr / DR4_EA_BASELINE_YR)
-    ) / max(ea_acc_err_masyr2, 0.005)
+    ea_snr_wob = (alpha_ast_mas * np.minimum(1.0, (baseline_yr / p_yr) ** 2)) / max(ea_sens_3yr_mas, 0.005)
+    ea_snr_acc = (((2.0 * np.pi / p_yr) ** 2) * alpha_ast_mas * proj_2d * np.minimum(1.0, p_yr / baseline_yr)) / max(
+        ea_acc_err_masyr2, 0.005
+    )
     det_ea = (ea_snr_wob > ea_snr_thresh) | (ea_snr_acc > ea_snr_thresh)
 
     surv = (~det_cmd) & (~det_rv) & (~det_ea)
     surv_frac = float(np.mean(surv))
-    v_kick_sky = (v_inst_in * f_ast)[surv] * proj_2d[surv] * wls_pm_response(DR4_EA_BASELINE_YR, p_yr[surv])
+    v_kick_sky = (v_inst_in * f_ast)[surv] * proj_2d[surv] * wls_pm_response(baseline_yr, p_yr[surv])
     m_vboost = np.sqrt(1.0 + (q[surv] * m_host) / max(m_tot_wide, 0.2))
     if len(v_kick_sky) == 0:
         return np.zeros(n_kicks, dtype=np.float64), np.ones(n_kicks, dtype=np.float64), 0.0
@@ -193,6 +194,7 @@ def build_pair_triple_tables_sym_alpha_grav(
     symmetric_qumond: bool = True,
     g_ext_over_a0: float = 1.8,
     interp: str = "mls",
+    baseline_yr: float = DR4_EA_BASELINE_YR,
 ) -> dict[str, np.ndarray]:
     """Build 16-cell x 7-knot `alpha_grav` x 5-knot `alpha_e` surviving triple 2D PDF & disk Z tables."""
     lib = build_kepler_crn_library(n_draws=n_draws_per_cell, seed=seed + 13, e_max=0.999)
@@ -231,6 +233,7 @@ def build_pair_triple_tables_sym_alpha_grav(
             f_wd_inner=f_wd_inner,
             m_wd_mean=m_wd_mean,
             m_wd_std=m_wd_std,
+            baseline_yr=baseline_yr,
             seed=seed + 41 * c_idx,
         )
         surv_frac[c_idx] = sf
@@ -295,7 +298,14 @@ def precompute_pair_sym_triple_table_np(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Pre-evaluate padded per-pair `[N, 11, 9]` symmetric triple PDF & disk normalizer tables."""
     pdf_trip = tt_sym_np["pdf_trip_sym"]
-    z_tab = tt_sym_np["z_trip_sym_40"] if vt_max > 3.0 else tt_sym_np["z_trip_sym_25"]
+    if abs(vt_max - 2.5) < 1e-6:
+        z_tab = tt_sym_np["z_trip_sym_25"]
+    elif abs(vt_max - 4.0) < 1e-6:
+        z_tab = tt_sym_np["z_trip_sym_40"]
+    else:
+        r_trip = np.hypot(V_CENTERS_TRIP[:, None], V_CENTERS_TRIP[None, :])
+        m_vt = np.clip((float(vt_max) - r_trip) / DV_TRIP + 0.5, 0.0, 1.0)
+        z_tab = np.clip(np.sum(pdf_trip * m_vt[None, None, None, :, :], axis=(-2, -1)) * (DV_TRIP * DV_TRIP), 0.05, 1.0)
     fp = np.clip(vpar_abs / DV_TRIP - 0.5, 0.0, NV_TRIP - 1.0001)
     ft = np.clip(vperp_abs / DV_TRIP - 0.5, 0.0, NV_TRIP - 1.0001)
     ip, it = np.floor(fp).astype(np.int32), np.floor(ft).astype(np.int32)

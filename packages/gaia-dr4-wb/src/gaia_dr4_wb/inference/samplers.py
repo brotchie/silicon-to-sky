@@ -11,11 +11,9 @@ import jax
 import jax.numpy as jnp
 import meganuts
 import numpy as np
-from scipy.special import gammaln
-from scipy.stats import qmc
-from scipy.stats import t as student_t
 
 from ..likelihood.models import bijector_for_model_family
+from .evidence import sample_sobol_product_student_t
 
 jax.config.update("jax_enable_x64", True)
 DIM = 8
@@ -64,17 +62,9 @@ def run_sobol_psis_is(
     """Track B7 Horse-Race Winner: forward-only Scrambled Sobol Student-t_6 IS + PSIS `k_hat` gate (9.8s A100, 5-GATE PASS!)."""
     dim = len(u_map)
     u_to_phys = bijector_for_model_family("model_b_binned_gamma" if dim == 11 else model_family)
-    L_prop = L_chol * scale_inflate
-    log_det_L = float(np.sum(np.log(np.diag(L_prop))))
-    m_pow = int(round(math.log2(n_draws)))
-    n_use = 1 << m_pow
-    sampler = qmc.Sobol(d=dim, scramble=True, seed=seed)
-    u_qmc = np.clip(sampler.random_base2(m=m_pow), 1e-12, 1.0 - 1e-12)
-    z_raw = student_t.ppf(u_qmc, df=df)
-    u_draws = z_raw @ L_prop.T + u_map
-
-    log_q_const = gammaln(0.5 * (df + dim)) - gammaln(0.5 * df) - 0.5 * dim * math.log(df * math.pi) - log_det_L
-    log_q = log_q_const - 0.5 * (df + dim) * np.log1p(np.sum(z_raw * z_raw, axis=-1) / df)
+    u_draws, log_q, n_use = sample_sobol_product_student_t(
+        u_map, L_chol, n_draws=n_draws, df=df, scale_inflate=scale_inflate, seed=seed
+    )
 
     lp_batch = jax.jit(jax.vmap(log_post_u))
     _ = lp_batch(jnp.asarray(u_draws[:chunk_size], dtype=jnp.float64)).block_until_ready()
@@ -210,6 +200,7 @@ def run_jittered_mhmc(
     model_family: str = "model_a_alpha_grav",
 ) -> dict[str, Any]:
     """Track B5: Static-shape whitened bidirectional Jittered Multinomial HMC."""
+    dim = len(u_map)
     log_post_z = _make_whitened(log_post_u, u_map, L_chol)
     vg_batch = jax.vmap(jax.value_and_grad(log_post_z))
 
@@ -219,7 +210,7 @@ def run_jittered_mhmc(
         def _step(carry, do_adapt):
             z, lp, g, eps, leb, Hb, m, kc = carry
             kp, kl, ks, km, kn = jax.random.split(kc, 5)
-            p0 = jax.random.normal(kp, (n_chains, DIM), dtype=jnp.float64)
+            p0 = jax.random.normal(kp, (n_chains, dim), dtype=jnp.float64)
             H0 = -lp + 0.5 * jnp.sum(p0 * p0, axis=-1)
             L_step = jax.random.randint(kl, (), l_min, l_max + 1)
             n_back = jax.random.randint(ks, (n_chains,), 0, L_step + 1)
@@ -313,7 +304,6 @@ def run_jittered_mhmc(
         _, (zs, dvs) = jax.lax.scan(_step, cl, jnp.zeros((n_samples,), dtype=bool))
         return jnp.transpose(zs, (1, 0, 2)), jnp.sum(dvs)
 
-    dim = len(u_map)
     rng = np.random.default_rng(seed)
     z0 = jnp.asarray(rng.normal(0.0, 0.25, size=(n_chains, dim)), dtype=jnp.float64)
     compiled = jax.jit(_run_all).lower(z0, jax.random.PRNGKey(seed)).compile()

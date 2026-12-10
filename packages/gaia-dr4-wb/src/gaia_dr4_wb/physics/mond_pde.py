@@ -1,18 +1,19 @@
 """Zero-derivative spectral Legendre-radial QUMOND & nonlinear AQUAL PDE solver in FP64 JAX.
 
-Solves the exact axisymmetric 3D field equations for a binary in a uniform Galactic external field
-`g_ext = g_ext_over_a0 * e_z` in dimensionless MOND units (`G M_tot = 1`, `a_0 = 1`, `r_M = 1`):
+Solves the standard dominant-mass axisymmetric one-body MOND field equations (Banik & Zhao 2018, §7.3)
+for a binary in a uniform Galactic external field `g_ext = g_ext_over_a0 * e_z` in dimensionless MOND
+units (`G M_tot = 1`, `a_0 = 1`, `r_M = 1`):
 
   - QUMOND (Milgrom 2010):
         div(g) = div(nu(|g_N|) * g_N)
-    Solved in ONE exact non-iterative spectral pass using Gauss-Legendre angular projection
-    (`P_l(mu)`, `l = 0 .. L_max`) and exact integration-by-parts Green's function quadratures in
+    Solved in one non-iterative spectral pass using Gauss-Legendre angular projection
+    (`P_l(mu)`, `l = 0 .. L_max`) and integration-by-parts Green's function quadratures in
     `u = ln(r)` — zero numerical radial derivatives anywhere!
 
   - AQUAL (Bekenstein & Milgrom 1984):
         div(mu(|g|) * g) = div(g_N)
-    Initialized at the exact QUMOND solution and solved to `< 1e-11` residual via Anderson-accelerated
-    Helmholtz projection using the exact same spectral Poisson operator (`15-30` iterations, `< 0.1s`).
+    Initialized at the QUMOND solution and solved to `< 1e-8` residual via Anderson-accelerated
+    Helmholtz projection using the same spectral Poisson operator (`15-30` iterations, `< 0.1s`).
 
 Outputs a single compact `C^2` cubic B-spline potential table `AxisymmetricForceTable` (`~110 KB` FP64).
 Because `(a_x, a_y, a_z)` is computed by exact analytic differentiation of the `C^2` B-spline potential
@@ -216,7 +217,7 @@ def solve_axisymmetric_mond_table(
     aqual_tol: float = 1e-11,
     symmetrize_two_body: bool = True,
 ) -> AxisymmetricForceTable:
-    """Solve exact 3D axisymmetric QUMOND or nonlinear AQUAL field equations into a `C^2` B-spline table."""
+    """Solve axisymmetric one-body QUMOND or nonlinear AQUAL field equations into a `C^2` B-spline table."""
     if spec.formulation not in ("qumond", "aqual"):
         raise ValueError(f"Expected QUMOND or AQUAL spec, got {spec.formulation!r}")
 

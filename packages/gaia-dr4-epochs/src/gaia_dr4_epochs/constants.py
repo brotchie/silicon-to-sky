@@ -14,7 +14,8 @@ NS_PER_DAY = 86_400.0e9
 TWO_PI = 2.0 * math.pi
 
 # DR4 RVS invalid_reason bitmasks
-RV_BIT_SOLAR_LIKE_OK = 512
+# ESA DR4 bit 9 (512): transit has too high a probability of being an outlier (rejected by default)
+RV_BIT_OUTLIER_PROB = 512
 RV_BIT_UNRELIABLE = 1 << 62
 
 # Exact period grids for per-star empirical detection-sensitivity Fisher matrices

@@ -102,10 +102,23 @@ def compute_pair_kinematics(
     u_perp = u_perp / np.maximum(np.linalg.norm(u_perp, axis=-1, keepdims=True), 1e-15)
 
     fac = K_PM_KMS * (d_pc / 1000.0)
-    w_rv1 = 1.0 / np.maximum(rv1_err, 1e-4) ** 2
-    w_rv2 = 1.0 / np.maximum(rv2_err, 1e-4) ** 2
-    rv_sys = (w_rv1 * rv1_kms + w_rv2 * rv2_kms) / (w_rv1 + w_rv2)
-    rv_sys_err = 1.0 / np.sqrt(w_rv1 + w_rv2)
+    rv1 = np.asarray(rv1_kms, dtype=np.float64)
+    rv2 = np.asarray(rv2_kms, dtype=np.float64)
+    rv1e = np.asarray(rv1_err, dtype=np.float64)
+    rv2e = np.asarray(rv2_err, dtype=np.float64)
+    ok_rv1 = np.isfinite(rv1) & np.isfinite(rv1e) & (rv1e > 0.0)
+    ok_rv2 = np.isfinite(rv2) & np.isfinite(rv2e) & (rv2e > 0.0)
+    w_rv1 = np.where(ok_rv1, 1.0 / np.maximum(np.where(ok_rv1, rv1e, 1.0), 1e-4) ** 2, 0.0)
+    w_rv2 = np.where(ok_rv2, 1.0 / np.maximum(np.where(ok_rv2, rv2e, 1.0), 1e-4) ** 2, 0.0)
+    w_rv_sum = w_rv1 + w_rv2
+    has_any_rv = w_rv_sum > 0.0
+    rv_sys = np.where(
+        has_any_rv,
+        (w_rv1 * np.where(ok_rv1, rv1, 0.0) + w_rv2 * np.where(ok_rv2, rv2, 0.0)) / np.where(has_any_rv, w_rv_sum, 1.0),
+        0.0,
+    )
+    # When neither star has a measured RV, propagate a conservative 35 km/s Galactic disk RV prior
+    rv_sys_err = np.where(has_any_rv, 1.0 / np.sqrt(np.where(has_any_rv, w_rv_sum, 1.0)), 35.0)
 
     vtan1 = (fac * pmra1_masyr)[..., None] * era1 + (fac * pmdec1_masyr)[..., None] * edec1
     vtan2 = (fac * pmra2_masyr)[..., None] * era2 + (fac * pmdec2_masyr)[..., None] * edec2
@@ -120,8 +133,13 @@ def compute_pair_kinematics(
     v_sky = np.hypot(v_par, v_perp)
 
     cos_half_theta = np.sqrt(np.maximum(0.0, 1.0 - sin_half_theta**2))
-    drv_corr = (rv2_kms - rv1_kms) * cos_half_theta + np.einsum("...i,...i->...", dv_tan_3d, r_m)
-    drv_err = np.hypot(rv1_err, rv2_err) * cos_half_theta
+    both_rv = ok_rv1 & ok_rv2
+    drv_corr = np.where(
+        both_rv,
+        (rv2 - rv1) * cos_half_theta + np.einsum("...i,...i->...", dv_tan_3d, r_m),
+        np.nan,
+    )
+    drv_err = np.where(both_rv, np.hypot(rv1e, rv2e) * cos_half_theta, np.nan)
 
     def _star_cov_in_uv(era, edec, sig_ra, sig_dec, rho):
         a11 = np.einsum("...i,...i->...", era, u_par) * fac

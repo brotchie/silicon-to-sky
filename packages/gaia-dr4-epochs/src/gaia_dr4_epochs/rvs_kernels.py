@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from .constants import DAYS_PER_YEAR, REF_EPOCH_DAY, RV_BIT_SOLAR_LIKE_OK, RV_BIT_UNRELIABLE, RV_SENS_PERIODS_D, TWO_PI
+from .constants import DAYS_PER_YEAR, REF_EPOCH_DAY, RV_BIT_OUTLIER_PROB, RV_BIT_UNRELIABLE, RV_SENS_PERIODS_D, TWO_PI
 
 
 def student_t_wls(
@@ -43,13 +43,14 @@ def fit_rv_epochs(
     vbroad: np.ndarray,
     vbroad_err: np.ndarray,
     vbroad_inv: np.ndarray,
+    allow_bit9_outlier: bool = False,
 ) -> dict[str, float]:
     """Fit per-transit Gaia DR4 RVS radial velocities and line-broadening time series for one star.
 
     Executes four analytical stages:
-      1. DR4 bitmask hygiene: preserves clean (`invalid_reason == 0`) and valid solar-like
-         (`invalid_reason == 512`) transits while rejecting `bit 62` unreliable epochs and
-         summarizing `vbroad` variability.
+      1. DR4 bitmask hygiene: keeps strictly clean (`invalid_reason == 0`) transits by default
+         (rejecting `bit 9 = 512` outlier-probability transits unless `allow_bit9_outlier=True`,
+         and always rejecting `bit 62` unreliable epochs), while summarizing `vbroad` variability.
       2. Constant-RV Gaussian WLS + heavy-tailed Student-t (`nu = 4`) excess (`rv_t4_excess`)
          and MAD-deconvolved RV jitter (`rv_jitter_kms`).
       3. Student-t (`nu = 4`) linear RV acceleration (`km/s/yr`) fit (`rv_slope_snr`, `rv_dchi2_slope_t4`),
@@ -64,9 +65,10 @@ def fit_rv_epochs(
     inv64 = np.asarray(inv_reason, dtype=np.int64)
     base_ok = np.isfinite(t_days) & np.isfinite(rv) & np.isfinite(err) & (err > 0.0) & (np.abs(rv) < 350.0)
     good_b0 = base_ok & (inv64 == 0)
-    good = base_ok & ((inv64 == 0) | (inv64 == RV_BIT_SOLAR_LIKE_OK))
+    good = base_ok & ((inv64 == 0) | (inv64 == RV_BIT_OUTLIER_PROB)) if allow_bit9_outlier else good_b0
     n_good = int(np.sum(good))
     n_good_b0 = int(np.sum(good_b0))
+    n_inv512 = int(np.sum(base_ok & (inv64 == RV_BIT_OUTLIER_PROB)))
     n_bit62_rejected = int(np.sum(base_ok & (inv64 >= 0) & ((inv64 & RV_BIT_UNRELIABLE) != 0)))
 
     vb_good = np.isfinite(vbroad) & np.isfinite(vbroad_err) & (vbroad_err > 0.0) & (vbroad_inv == 0)
@@ -103,7 +105,7 @@ def fit_rv_epochs(
         "rv_slope_err": np.nan,
         "rv_slope_snr": np.nan,
         "rv_dchi2_slope_t4": np.nan,
-        "rv_n_inv512": int(np.sum(inv64[good] == RV_BIT_SOLAR_LIKE_OK)) if n_good > 0 else 0,
+        "rv_n_inv512": n_inv512,
         "rv_sb2_frac": float(np.mean(sb2_flag[good])) if n_good > 0 else 0.0,
         "rv_out_frac": float(np.mean(out_prob[good] > 0.5)) if n_good > 0 else 0.0,
         "rv_em_frac": float(np.mean(em_flag[good])) if n_good > 0 else 0.0,

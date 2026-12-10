@@ -21,6 +21,7 @@ from ..likelihood.triples import (
     build_sens_grid_from_df,
     precompute_pair_sym_triple_table_np,
 )
+from ..physics.constants import DR4_EA_BASELINE_YR
 from ..physics.mond_fields import get_gravity_theory
 from ..physics.mond_pde import theory_g_ratio_curve
 
@@ -47,6 +48,7 @@ def pack_catalog_for_spec(
     n_triple_draws: int = 131_072,
     precomputed_tab6: dict[str, np.ndarray] | None = None,
     precomputed_tab3d: dict[str, Any] | None = None,
+    ea_baseline_yr: float = DR4_EA_BASELINE_YR,
 ) -> dict[str, Any]:
     """Slice catalog per `RunSpec`, build likelihood tables, and pad arrays to static bucket size."""
     t0 = time.perf_counter()
@@ -91,6 +93,7 @@ def pack_catalog_for_spec(
         symmetric_qumond=spec.symmetric_qumond_triples,
         g_ext_over_a0=max(spec.g_ext_over_a0, 0.5),
         interp=triple_interp,
+        baseline_yr=ea_baseline_yr,
     )
     pt_raw, zt_raw = precompute_pair_sym_triple_table_np(vp, vt, cid, tt_sym, vt_max=spec.vt_max)
     pt_pad = np.pad(pt_raw, ((0, n_pad - n_real), (0, 0), (0, 0)), mode="edge")

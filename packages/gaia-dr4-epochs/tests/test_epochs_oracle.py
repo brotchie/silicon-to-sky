@@ -280,8 +280,29 @@ def test_raw_9ccd_fov_combiner_bright_gate_noise_and_cr_clipping(tmp_path: Path)
     pq.write_table(rv_tbl, rv_dir / "part_rv.parquet")
     out_rv = extract_epoch_metrics(store, [sid], kind="rv")
     assert out_rv.num_rows == 1
-    # 17 bit-0 + 1 bit-512 = 18 good; 1 bit-62 rejected; 1 null rejected
-    assert out_rv["rv_n_good"][0].as_py() == 18
+    # Strict default rejects bit-9 (512 = outlier prob), bit-62, and null: 17 good bit-0 transits
+    assert out_rv["rv_n_good"][0].as_py() == 17
     assert out_rv["rv_n_good_b0"][0].as_py() == 17
+    assert out_rv["rv_n_inv512"][0].as_py() == 1
     assert out_rv["rv_n_bit62_rej"][0].as_py() == 1
     assert abs(float(out_rv["rv_med"][0].as_py()) - 15.0) < 0.3
+
+    # Opt-in diagnostic mode `allow_bit9_outlier=True` includes the 512 transit
+    inv_arr = np.array([x if x is not None else -1 for x in inv_rv], dtype=np.int64)
+    zf = np.zeros(n_rv, dtype=np.float64)
+    m_opt = fit_rv_epochs(
+        t_rv,
+        rv_vals,
+        np.full(n_rv, 0.3),
+        inv_arr,
+        zf,
+        zf,
+        zf,
+        np.full(n_rv, 7.5),
+        np.full(n_rv, 0.8),
+        np.zeros(n_rv, dtype=np.int64),
+        allow_bit9_outlier=True,
+    )
+    assert m_opt["rv_n_good"] == 18
+    assert m_opt["rv_n_good_b0"] == 17
+    assert m_opt["rv_n_inv512"] == 1
